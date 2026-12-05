@@ -1,0 +1,2965 @@
+           for(let fc=cs.qr+1;fc<cs.kf;fc++) if(this.b[hr][fc]){clear=false;break;}
+                if(clear && this.b[hr][cs.qr]===s*R && !this.frozen(hr,cs.qr)){
+                  for(let fc=cs.kToQ;fc<cs.kf;fc++) if(this.att(hr,fc,-s)){safe=false;break;}
+                  if(safe) mv.push({fr:hr,fc:cs.kf,tr:hr,tc:cs.kToQ,cs:"Q"});
+                }
+              }
+            }
+          }
+        }
+      }
+      return mv;
+    }
+
+    hasAnyDec() {
+      return this.decCnt > 0;
+    }
+
+    make(m, skipRehash = false){
+      const s=this.t, n=this.n, mv=this.b[m.fr][m.fc], a=Math.abs(mv), cap=this.b[m.tr][m.tc];
+      const isStatSweep = (a === UB1 && m.sw >= 0 && m.tr === m.fr && m.tc === m.fc);
+      const isUdSpear   = (a === UB1 && m.usp >= 0);
+      const isStatWipe  = (a === BN  && m.nw >= 0 && m.tr === m.fr && m.tc === m.fc);
+      const isBnDrop    = (a === BN  && !!m.nad);
+      const isBnSwap    = (a === BN  && !!m.nsw);
+      const isHydSpray  = (a === HYD && m.hb >= 0);
+      const isDmFreeze  = (a === DM  && !!m.dfrz);
+      const isDmClone   = (a === DM  && !!m.dcl);
+      const isFlrDance  = (a === FLR && m.flr >= 0);
+      const hadMc = (this.pmask2 & (1 << (MCH - 31))) !== 0 || m.pr === MCH;
+      const prevMcMode = (a === MCH) ? this.mcMode[m.fr][m.fc] : 0;
+      let mcTgt = null;
+      if (a === MCH) {
+        if (m.mcr >= 0 && m.mcc >= 0) {
+          if (this.inB(m.mcr, m.mcc)) {
+            const tv = this.b[m.mcr][m.mcc];
+            if (tv * s < 0 && !royal(Math.abs(tv))) mcTgt = [m.mcr, m.mcc];
+          }
+        } else if (m.mcr === undefined) {
+          const tgts = this.mcPotionTargets(m.fr, m.fc, s);
+          if (tgts.length === 1) mcTgt = tgts[0];
+        }
+      }
+      const hadDec = this.decCnt > 0 || !!m.gr || isHydSpray;
+      const hadFrz = this.frzCnt > 0 || isDmFreeze || a === IDR || (a === MCH && prevMcMode === 1 && mcTgt !== null);
+      const hadIdr = (this.pmask & (1 << IDR)) !== 0 || m.pr === IDR;
+      const u={
+        m, mv, cap, epc:0, spl:[], decayed:[], frzHits:0, mcHit:null,
+        flrEndR: m.tr, flrEndC: m.tc, flrRet: false, flrPlan: null,
+        decSnap: hadDec ? this._takeSnap(this.dec) : null,
+        frzSnap: hadFrz ? this._takeSnap(this.frz) : null,
+        idrModeSnap: hadIdr ? this._takeSnap(this.idrMode) : null,
+        mcModeSnap: hadMc ? this._takeSnap(this.mcMode) : null,
+        uws:this.ub.w.s, uwp:this.ub.w.p, uwsp:this.ub.w.sp, ubs:this.ub.b.s, ubp:this.ub.b.p, ubsp:this.ub.b.sp,
+        bws:this.bn.w.s, bwa:this.bn.w.a, bwad:this.bn.w.ad, bbs:this.bn.b.s, bba:this.bn.b.a, bbad:this.bn.b.ad,
+        dmwFan:this.dm.w.fan, dmwFl:this.dm.w.fl, dmwFrz:this.dm.w.frz, dmwCl:this.dm.w.cl,
+        dmbFan:this.dm.b.fan, dmbFl:this.dm.b.fl, dmbFrz:this.dm.b.frz, dmbCl:this.dm.b.cl,
+        wkSnap:this.wk, bkSnap:this.bk,
+        pmask:this.pmask, pmask2:this.pmask2, decCnt:this.decCnt, frzCnt:this.frzCnt,
+        cas:this.cas, ep:this.ep, hm:this.hm, lo:this.lo, hi:this.hi,
+        appleBlocked:false
+      };
+
+      let anyApplePopped = false;
+      const breakBnApple = (ownerSide) => {
+        const st = this.bnSide(ownerSide);
+        if (st.a > 0) {
+          st.a = 0;
+          st.s = 1;
+          anyApplePopped = true;
+          return true;
+        }
+        return false;
+      };
+
+      const clearDeadCmd = (pieceVal) => {
+        const absP = Math.abs(pieceVal);
+        const deadSide = pieceVal > 0 ? 1 : -1;
+        if (absP === UB1) { const st = this.ubSide(deadSide); st.s = 0; st.p = 0; st.sp = 0; }
+        else if (absP === BN) { const st = this.bnSide(deadSide); st.s = 0; st.a = 0; st.ad = 0; }
+        else if (absP === DM) { const st = this.dmSide(deadSide); st.fan = 0; st.fl = 0; st.frz = 0; st.cl = 0; }
+      };
+
+      let ubKillPts = 0;
+      let moveBlocked = false;
+
+      // Mad Chemist throws its potion BEFORE moving (targets strictly non-Queen squares)
+      if (a === MCH && mcTgt) {
+        const [mr, mc] = mcTgt;
+        const mtg = this.b[mr][mc];
+        if (mtg * s < 0 && !royal(Math.abs(mtg))) {
+          if (prevMcMode === 0) {
+            if (Math.abs(mtg) === BN && breakBnApple(-s)) {
+              u.mcHit = [mr, mc, 0, mtg, true];
+            } else {
+              u.spl.push([mr, mc, mtg]);
+              u.mcHit = [mr, mc, 0, mtg, false];
+              clearDeadCmd(mtg);
+              this.b[mr][mc] = E;
+              if (hadDec) this.dec[mr][mc] = 0;
+              if (hadFrz) this.frz[mr][mc] = 0;
+              if (hadIdr) this.idrMode[mr][mc] = 0;
+              if (hadMc) this.mcMode[mr][mc] = 0;
+            }
+          } else {
+            u.mcHit = [mr, mc, 1, mtg, false];
+          }
+        }
+      }
+
+      if(!m.bl && !m.gr && !m.poly && !isStatSweep && !isUdSpear && !isStatWipe && !isBnDrop && !isBnSwap && !isHydSpray && !isDmFreeze && !isDmClone && !isFlrDance){
+        if (cap && Math.abs(cap) === BN && breakBnApple(-s)) {
+          moveBlocked = true;
+          if (a === MCH && hadMc) this.mcMode[m.fr][m.fc] = prevMcMode ^ 1;
+        } else {
+          if (hadDec) {
+            const carriedDec = this.dec[m.fr][m.fc];
+            this.dec[m.fr][m.fc] = 0;
+            this.dec[m.tr][m.tc] = carriedDec;
+          }
+          if (hadFrz) {
+            this.frz[m.fr][m.fc] = 0;
+            this.frz[m.tr][m.tc] = 0;
+          }
+          const nextIdrMode = (a === IDR) ? (this.idrMode[m.fr][m.fc] ^ 1) : 0;
+          if (hadIdr) {
+            this.idrMode[m.fr][m.fc] = 0;
+            this.idrMode[m.tr][m.tc] = (a === IDR && !m.pr) ? nextIdrMode : 0;
+          }
+          if (hadMc) {
+            this.mcMode[m.fr][m.fc] = 0;
+            this.mcMode[m.tr][m.tc] = (a === MCH && !m.pr) ? (prevMcMode ^ 1) : 0;
+          }
+          this.b[m.fr][m.fc] = E;
+          this.b[m.tr][m.tc] = m.pr ? s*m.pr : mv;
+          if(m.pr){ if(m.pr <= 30) this.pmask |= (1 << m.pr); else this.pmask2 |= (1 << (m.pr - 31)); }
+          if(m.pr === UB1) { this.ubSide(s).s = 1; this.ubSide(s).p = 0; this.ubSide(s).sp = 2; }
+          if(m.pr === BN)  { this.bnSide(s).s = 1; this.bnSide(s).a = 1; this.bnSide(s).ad = 2; }
+          if(m.pr === DM)  { this.dmSide(s).fan = 3; this.dmSide(s).fl = 3; this.dmSide(s).frz = 1; this.dmSide(s).cl = 2; }
+          if(royal(a)){
+            if(s===1) this.wk = [m.tr, m.tc];
+            else this.bk = [m.tr, m.tc];
+          }
+          if(a === UB1 && cap) ubKillPts += PIECE_VAL[Math.abs(cap)] || 0;
+          if(cap) clearDeadCmd(cap);
+        }
+      } else if(m.poly){
+        if (cap && Math.abs(cap) === BN && breakBnApple(-s)) {
+          moveBlocked = true;
+        } else {
+          if(cap) clearDeadCmd(cap);
+          this.b[m.tr][m.tc] = s * MAN;
+          this.pmask |= (1 << MAN);
+          if (hadIdr) this.idrMode[m.tr][m.tc] = 0;
+          if (hadMc) this.mcMode[m.tr][m.tc] = 0;
+          this.dec[m.tr][m.tc] = 0;
+          if (hadFrz) this.frz[m.tr][m.tc] = 0;
+        }
+      } else if(isDmClone){
+        this.b[m.tr][m.tc] = s * DMC;
+        this.pmask |= (1 << DMC);
+        if (hadDec) this.dec[m.tr][m.tc] = 0;
+        if (hadFrz) this.frz[m.tr][m.tc] = 0;
+        this.dmSide(s).cl = Math.max(0, this.dmSide(s).cl - 1);
+      } else if(isBnSwap){
+        this.b[m.fr][m.fc] = cap;
+        this.b[m.tr][m.tc] = mv;
+        if (hadIdr) {
+          const tmpIdr = this.idrMode[m.fr][m.fc];
+          this.idrMode[m.fr][m.fc] = this.idrMode[m.tr][m.tc];
+          this.idrMode[m.tr][m.tc] = tmpIdr;
+        }
+        if (hadMc) {
+          const tmpMc = this.mcMode[m.fr][m.fc];
+          this.mcMode[m.fr][m.fc] = this.mcMode[m.tr][m.tc];
+          this.mcMode[m.tr][m.tc] = tmpMc;
+        }
+        if (hadDec) {
+          const tmpD = this.dec[m.fr][m.fc];
+          this.dec[m.fr][m.fc] = this.dec[m.tr][m.tc];
+          this.dec[m.tr][m.tc] = tmpD;
+        }
+        if (hadFrz) {
+          const tmpF = this.frz[m.fr][m.fc];
+          this.frz[m.fr][m.fc] = this.frz[m.tr][m.tc];
+          this.frz[m.tr][m.tc] = tmpF;
+        }
+        if (royal(Math.abs(cap))) {
+          if (s === 1) this.wk = [m.fr, m.fc];
+          else this.bk = [m.fr, m.fc];
+          this.cas &= (s === 1 ? ~3 : ~12);
+        }
+      } else if(isFlrDance){
+        const pl = this.flrDancePlan(m.fr, m.fc, s, m.flr);
+        if (pl) {
+          u.flrEndR = pl.endR; u.flrEndC = pl.endC; u.flrRet = pl.returned; u.flrPlan = pl;
+          if (pl.appleBlocked) {
+            breakBnApple(-s);
+            moveBlocked = true;
+          } else {
+            if (pl.shieldPops.length) breakBnApple(-s);
+            const carriedDec = hadDec ? this.dec[m.fr][m.fc] : 0;
+            this.b[m.fr][m.fc] = E;
+            if (hadDec) this.dec[m.fr][m.fc] = 0;
+            if (hadFrz) this.frz[m.fr][m.fc] = 0;
+            for (const [kr, kc, kv] of pl.kills) {
+              u.spl.push([kr, kc, kv]);
+              clearDeadCmd(kv);
+              this.b[kr][kc] = E;
+              if (hadDec) this.dec[kr][kc] = 0;
+              if (hadFrz) this.frz[kr][kc] = 0;
+            }
+            this.b[pl.endR][pl.endC] = mv;
+            if (hadDec) this.dec[pl.endR][pl.endC] = carriedDec;
+            if (hadFrz) this.frz[pl.endR][pl.endC] = 0;
+          }
+        }
+      }
+
+      if(m.ep){ u.epc=this.b[m.fr][m.tc]; this.b[m.fr][m.tc]=E; if (hadDec) this.dec[m.fr][m.tc]=0; if (hadFrz) this.frz[m.fr][m.tc]=0; }
+      if(m.cs==="K"){
+        const cs=castleSpec(n);
+        this.b[m.fr][cs.rToK]=this.b[m.fr][cs.kr]; this.b[m.fr][cs.kr]=E;
+        if (hadDec) { this.dec[m.fr][cs.rToK]=this.dec[m.fr][cs.kr]; this.dec[m.fr][cs.kr]=0; }
+        if (hadFrz) { this.frz[m.fr][cs.rToK]=0; this.frz[m.fr][cs.kr]=0; }
+      }
+      if(m.cs==="Q"){
+        const cs=castleSpec(n);
+        this.b[m.fr][cs.rToQ]=this.b[m.fr][cs.qr]; this.b[m.fr][cs.qr]=E;
+        if (hadDec) { this.dec[m.fr][cs.rToQ]=this.dec[m.fr][cs.qr]; this.dec[m.fr][cs.qr]=0; }
+        if (hadFrz) { this.frz[m.fr][cs.rToQ]=0; this.frz[m.fr][cs.qr]=0; }
+      }
+
+      if(a === UB1 && m.sw >= 0) this.ubSide(s).s = 0;
+      if(isUdSpear)              this.ubSide(s).sp = Math.max(0, this.ubSide(s).sp - 1);
+      if(a === BN && m.nw >= 0)  this.bnSide(s).s = 0;
+      if(isBnDrop)               this.bnSide(s).ad = Math.max(0, this.bnSide(s).ad - 1);
+      if(a === DM && m.dfan && !moveBlocked) this.dmSide(s).fan = Math.max(0, this.dmSide(s).fan - 1);
+      if(a === DM && m.dfl)      this.dmSide(s).fl  = Math.max(0, this.dmSide(s).fl - 1);
+      if(isDmFreeze)             this.dmSide(s).frz = 0;
+
+      if((!moveBlocked && (a===SAL||a===CDR||a===SAM||a===MIN||(a===DM&&m.dfan)))||(a===BKG&&m.bl)||(a===UB1&&m.sw>=0)){
+        const effTr = (a === UB1 && moveBlocked) ? m.fr : m.tr;
+        const effTc = (a === UB1 && moveBlocked) ? m.fc : m.tc;
+        for(const [sr,sc] of this.splashSqs(a,m.fr,m.fc,effTr,effTc,m.bl,m.sw,m.dfan?1:0)){
+          const tg=this.b[sr][sc];
+          if(tg*s<0&&!royal(Math.abs(tg))){
+            if (Math.abs(tg) === BN && breakBnApple(-s)) {
+              continue;
+            }
+            u.spl.push([sr,sc,tg]);
+            if(a === UB1) ubKillPts += PIECE_VAL[Math.abs(tg)] || 0;
+            clearDeadCmd(tg);
+            this.b[sr][sc]=E; if (hadDec) this.dec[sr][sc]=0; if (hadFrz) this.frz[sr][sc]=0; if (hadIdr) this.idrMode[sr][sc]=0; if (hadMc) this.mcMode[sr][sc]=0;
+          }
+        }
+      }
+
+      if(a === BN && m.nw >= 0){
+        const or = moveBlocked ? m.fr : m.tr, oc = moveBlocked ? m.fc : m.tc;
+        for(const [sr,sc] of this.bnWipeoutSqs(or, oc, m.nw)){
+          const tg = this.b[sr][sc];
+          if(tg && !royal(Math.abs(tg))){
+            const tgSide = tg > 0 ? 1 : -1;
+            if (Math.abs(tg) === BN && breakBnApple(tgSide)) {
+              continue;
+            }
+            u.spl.push([sr,sc,tg]);
+            clearDeadCmd(tg);
+            this.b[sr][sc]=E; if (hadDec) this.dec[sr][sc]=0; if (hadFrz) this.frz[sr][sc]=0; if (hadIdr) this.idrMode[sr][sc]=0; if (hadMc) this.mcMode[sr][sc]=0;
+          }
+        }
+      }
+
+      if(isUdSpear){
+        for(const [sr,sc] of this.udSpearSqs(m.fr, m.fc, m.usp)){
+          const tg = this.b[sr][sc];
+          if(tg * s < 0 && !royal(Math.abs(tg))){
+            if (Math.abs(tg) === BN && breakBnApple(-s)) {
+              continue;
+            }
+            u.spl.push([sr,sc,tg]);
+            ubKillPts += PIECE_VAL[Math.abs(tg)] || 0;
+            clearDeadCmd(tg);
+            this.b[sr][sc]=E; if (hadDec) this.dec[sr][sc]=0; if (hadFrz) this.frz[sr][sc]=0; if (hadIdr) this.idrMode[sr][sc]=0; if (hadMc) this.mcMode[sr][sc]=0;
+          }
+        }
+      }
+
+      if(isBnDrop){
+        for(const [sr,sc] of this.bnAppleDropSqs(m.tr, m.tc)){
+          const tg = this.b[sr][sc];
+          if(tg * s < 0 && !royal(Math.abs(tg))){
+            if (Math.abs(tg) === BN && breakBnApple(-s)) {
+              continue;
+            }
+            u.spl.push([sr,sc,tg]);
+            clearDeadCmd(tg);
+            this.b[sr][sc]=E; if (hadDec) this.dec[sr][sc]=0; if (hadFrz) this.frz[sr][sc]=0; if (hadIdr) this.idrMode[sr][sc]=0; if (hadMc) this.mcMode[sr][sc]=0;
+          }
+        }
+      }
+
+      if(a === UB1 && ubKillPts > 0){
+        const st = this.ubSide(s);
+        if(st.s === 0){
+          st.p += ubKillPts;
+          if(st.p >= 1200){ st.s = 1; st.p = 0; }
+        }
+      }
+
+      if (hadDec) {
+        let newDecCnt = 0;
+        for(let r=0;r<n;r++){
+          const drow = this.dec[r], brow = this.b[r];
+          for(let c=0;c<n;c++){
+            if(drow[c]>0){
+              drow[c]--;
+              if(drow[c]>0) newDecCnt++;
+              else if(brow[c]!==E && !royal(Math.abs(brow[c]))){
+                const deadP = brow[c];
+                const deadSide = deadP > 0 ? 1 : -1;
+                if (Math.abs(deadP) === BN && breakBnApple(deadSide)) {
+                  continue;
+                }
+                u.decayed.push([r,c,deadP]);
+                clearDeadCmd(deadP);
+                brow[c]=E;
+                if (hadFrz) this.frz[r][c] = 0;
+                if (hadIdr) this.idrMode[r][c] = 0;
+                if (hadMc) this.mcMode[r][c] = 0;
+              }
+            }
+          }
+        }
+        this.decCnt = newDecCnt;
+      }
+
+      if (hadFrz) {
+        let newFrzCnt = 0;
+        for(let r=0;r<n;r++){
+          const frow = this.frz[r], brow = this.b[r];
+          for(let c=0;c<n;c++){
+            if(frow[c]>0){
+              frow[c]--;
+              if(frow[c]>0 && brow[c]!==E && !royal(Math.abs(brow[c]))) newFrzCnt++;
+              else frow[c] = 0;
+            }
+          }
+        }
+        if (a === IDR && !moveBlocked) {
+          const curM = this.idrMode[m.tr][m.tc];
+          for (const [sr, sc] of this.idrFreezeSqs(m.tr, m.tc, curM)) {
+            const tg = this.b[sr][sc];
+            if (tg * s < 0 && !royal(Math.abs(tg))) {
+              if (this.frz[sr][sc] === 0) newFrzCnt++;
+              if (this.frz[sr][sc] < 3) { this.frz[sr][sc] = 3; u.frzHits++; }
+            }
+          }
+        }
+        if (isDmFreeze) {
+          for (const [sr, sc] of this.dmFreezeSqs(m.fr, m.fc)) {
+            const tg = this.b[sr][sc];
+            if (tg * s < 0 && !royal(Math.abs(tg))) {
+              if (this.frz[sr][sc] === 0) newFrzCnt++;
+              if (this.frz[sr][sc] < 5) { this.frz[sr][sc] = 5; u.frzHits++; }
+            }
+          }
+        }
+        if (a === MCH && prevMcMode === 1 && mcTgt) {
+          const [mr, mc] = mcTgt;
+          const mtg = this.b[mr][mc];
+          if (mtg * s < 0 && !royal(Math.abs(mtg))) {
+            if (this.frz[mr][mc] === 0) newFrzCnt++;
+            if (this.frz[mr][mc] < 8) { this.frz[mr][mc] = 8; u.frzHits++; }
+          }
+        }
+        this.frzCnt = newFrzCnt;
+      }
+
+      if(m.gr) { if (this.dec[m.tr][m.tc] === 0) this.decCnt++; this.dec[m.tr][m.tc] = 2; }
+      if(isHydSpray){
+        for(const [sr, sc] of this.hydSpraySqs(m.fr, m.fc, m.hb)){
+          const tg = this.b[sr][sc];
+          if(tg * s < 0 && !royal(Math.abs(tg)) && this.dec[sr][sc] === 0){
+            this.dec[sr][sc] = 2;
+            this.decCnt++;
+          }
+        }
+      }
+
+      const cs=castleSpec(n), wBack=n-1;
+      if(royal(a)&&!m.bl&&!m.gr&&!m.poly&&!isHydSpray&&!isStatWipe&&!isDmFreeze&&!isDmClone&&!moveBlocked) this.cas &= (s===1?~3:~12);
+      if(this.b[wBack][cs.kr]!==R)this.cas&=~1;
+      if(this.b[wBack][cs.qr]!==R)this.cas&=~2;
+      if(this.b[0][cs.kr]!==-R)this.cas&=~4;
+      if(this.b[0][cs.qr]!==-R)this.cas&=~8;
+      this.ep=m.dp?m.fc:-1;
+      const didCap = !m.bl && !m.gr && !m.poly && !isStatSweep && !isUdSpear && !isStatWipe && !isBnDrop && !isBnSwap && !isHydSpray && !isDmFreeze && !isDmClone && !isFlrDance && cap && !moveBlocked;
+      this.hm=(a===P||didCap||anyApplePopped||u.spl.length||u.decayed.length||u.frzHits>0||m.ep||m.gr||m.poly||(a===UB1&&m.sw>=0)||isUdSpear||(a===BN&&m.nw>=0)||isBnDrop||isHydSpray||isDmFreeze||isDmClone||m.dfan||m.dfl)?0:this.hm+1;
+      u.appleBlocked = moveBlocked;
+      this.t=-s;
+      if (!skipRehash) this.finishHash(u);
+      return u;
+    }
+
+    finishHash(u){
+      const m = u.m, a = Math.abs(u.mv), capA = Math.abs(u.cap);
+      if (
+        (m.fr !== m.tr || m.fc !== m.tc) &&
+        u.decSnap === null && u.frzSnap === null &&
+        !m.bl && !m.gr && !m.poly && !m.ep && !m.cs && !(m.flr >= 0) && !u.appleBlocked &&
+        !u.spl.length && !u.decayed.length &&
+        a !== UB1 && a !== BN && a !== DM && a !== IDR && a !== MCH &&
+        capA !== UB1 && capA !== BN && capA !== DM &&
+        (!m.pr || !isCommander(m.pr))
+      ) {
+        const n = this.n;
+        const fromSq = m.fr * n + m.fc;
+        const toSq   = m.tr * n + m.tc;
+        const newV   = this.b[m.tr][m.tc];
+        let l = u.lo ^ ZLO[u.mv + ZOFF][fromSq] ^ ZLO[newV + ZOFF][toSq] ^ ZTL;
+        let h = u.hi ^ ZHI[u.mv + ZOFF][fromSq] ^ ZHI[newV + ZOFF][toSq] ^ ZTH;
+        if (u.cap) {
+          l ^= ZLO[u.cap + ZOFF][toSq];
+          h ^= ZHI[u.cap + ZOFF][toSq];
+        }
+        if (this.cas !== u.cas) {
+          l ^= ZCL[u.cas] ^ ZCL[this.cas];
+          h ^= ZCH[u.cas] ^ ZCH[this.cas];
+        }
+        if (this.ep !== u.ep) {
+          l ^= ZEL[u.ep >= 0 ? u.ep : MAX_N] ^ ZEL[this.ep >= 0 ? this.ep : MAX_N];
+          h ^= ZEH[u.ep >= 0 ? u.ep : MAX_N] ^ ZEH[this.ep >= 0 ? this.ep : MAX_N];
+        }
+        this.lo = l >>> 0;
+        this.hi = h >>> 0;
+      } else {
+        this.rehash();
+      }
+    }
+
+    unmake(u){
+      const m=u.m, n=this.n; this.t=-this.t;
+      const a=Math.abs(u.mv), isStatSweep=(a===UB1 && m.sw>=0 && m.tr===m.fr && m.tc===m.fc), isUdSpear=(a===UB1 && m.usp>=0), isStatWipe=(a===BN && m.nw>=0 && m.tr===m.fr && m.tc===m.fc), isBnDrop=(a===BN && !!m.nad), isBnSwap=(a===BN && !!m.nsw), isHydSpray=(a===HYD && m.hb>=0), isDmFreeze=(a===DM && !!m.dfrz), isDmClone=(a===DM && !!m.dcl), isFlrDance=(a===FLR && m.flr>=0);
+      if (isFlrDance) {
+        for(const [dr,dc,tg] of u.decayed) this.b[dr][dc]=tg;
+        this.b[u.flrEndR][u.flrEndC]=E;
+        for(const [sr,sc,tg] of u.spl) this.b[sr][sc]=tg;
+        this.b[m.fr][m.fc]=u.mv;
+      } else {
+        for(const [dr,dc,tg] of u.decayed) this.b[dr][dc]=tg;
+        for(const [sr,sc,tg] of u.spl) this.b[sr][sc]=tg;
+        if(m.cs==="K"){const cs=castleSpec(n);this.b[m.fr][cs.kr]=this.b[m.fr][cs.rToK];this.b[m.fr][cs.rToK]=E;}
+        if(m.cs==="Q"){const cs=castleSpec(n);this.b[m.fr][cs.qr]=this.b[m.fr][cs.rToQ];this.b[m.fr][cs.rToQ]=E;}
+        if(u.epc) this.b[m.fr][m.tc]=u.epc;
+        if(!m.bl && !m.gr && !m.poly && !isStatSweep && !isUdSpear && !isStatWipe && !isBnDrop && !isHydSpray && !isDmFreeze && !isDmClone){ this.b[m.fr][m.fc]=u.mv; this.b[m.tr][m.tc]=u.cap; }
+        else if(m.poly || isDmClone || isBnSwap){ this.b[m.fr][m.fc]=u.mv; this.b[m.tr][m.tc]=u.cap; }
+        else { this.b[m.fr][m.fc]=u.mv; }
+      }
+      if (u.decSnap) this._restSnap(this.dec, u.decSnap);
+      if (u.frzSnap) this._restSnap(this.frz, u.frzSnap);
+      if (u.idrModeSnap) this._restSnap(this.idrMode, u.idrModeSnap);
+      if (u.mcModeSnap) this._restSnap(this.mcMode, u.mcModeSnap);
+      this.ub.w.s = u.uws; this.ub.w.p = u.uwp; this.ub.w.sp = u.uwsp;
+      this.ub.b.s = u.ubs; this.ub.b.p = u.ubp; this.ub.b.sp = u.ubsp;
+      this.bn.w.s = u.bws; this.bn.w.a = u.bwa; this.bn.w.ad = u.bwad;
+      this.bn.b.s = u.bbs; this.bn.b.a = u.bba; this.bn.b.ad = u.bbad;
+      this.dm.w.fan = u.dmwFan; this.dm.w.fl = u.dmwFl; this.dm.w.frz = u.dmwFrz; this.dm.w.cl = u.dmwCl;
+      this.dm.b.fan = u.dmbFan; this.dm.b.fl = u.dmbFl; this.dm.b.frz = u.dmbFrz; this.dm.b.cl = u.dmbCl;
+      this.wk = u.wkSnap; this.bk = u.bkSnap;
+      this.pmask = u.pmask; this.pmask2 = u.pmask2; this.decCnt = u.decCnt; this.frzCnt = u.frzCnt;
+      this.cas=u.cas; this.ep=u.ep; this.hm=u.hm; this.lo=u.lo; this.hi=u.hi;
+    }
+
+    legal(capOnly=false, tagChecks=false){
+      const us = this.t;
+      const raw = this.pseudo(capOnly);
+      const out = [];
+      const baseOkCache = tagChecks ? null : new Map();
+
+      for (const m of raw) {
+        if (m.pr && baseOkCache) {
+          const hasAura = getFreezeOffsets(m.pr) !== null || isCommander(m.pr);
+          if (!hasAura) {
+            const destKey = (m.fr << 12) | (m.fc << 8) | (m.tr << 4) | m.tc;
+            let baseOk = baseOkCache.get(destKey);
+            if (baseOk === undefined) {
+              const u = this.make(m, true);
+              baseOk = !this.inChk(us);
+              this.unmake(u);
+              baseOkCache.set(destKey, baseOk);
+            }
+            if (baseOk) out.push(m);
+            continue;
+          }
+        }
+        const u = this.make(m, true), ok = !this.inChk(us);
+        if (ok && (tagChecks || m.sw >= 0 || m.usp >= 0 || m.nw >= 0 || m.nad || m.nsw || m.bl || m.dfan || m.dcl || m.flr >= 0)) m._chk = this.inChk(-us);
+        this.unmake(u);
+        if (ok) out.push(m);
+      }
+      return out;
+    }
+  }
+
+  /* ==========================================================================
+     4. STATIC EXCHANGE EVALUATION (SEE) & HORIZON-AWARE EVALUATOR (v28)
+     ========================================================================== */
+  const PHASE_W={[N]:1,[B]:1,[R]:2,[Q]:4,[CHC]:3,[ARB]:3,[AMZ]:4,[MCH]:4,[DEK]:2,[SNP]:2,[SPD]:3,[SUP]:3,[SAL]:2,[BKG]:3,[CDR]:4,[SHG]:3,[FF]:2,[WCH]:2,[MAN]:1,[WIZ]:3,[SAM]:2,[UB1]:4,[CHR]:2,[MIN]:3,[HYD]:3,[BN]:3,[DM]:4,[DMC]:3,[FLR]:3,[IDR]:3};
+  const PASS_BONUS_8  = [0,14,28,48,82,135,205,0];
+  const PASS_BONUS_10 = [0,12,24,40,62,92,128,170,220,0];
+  const SPEC_PIECES   = new Set([CDR,CKG,DEK,BKG,SAL,SHG,FF,WCH,WIZ,SAM,UB1,CHR,MIN,HYD,BN,DM,DMC,FLR,IDR,MCH]);
+  const MATING_SINGLE = new Set([P,Q,R,CHC,ARB,AMZ,MCH,CDR,SPD,SUP,SNP,SAL,DEK,FF,MAN,SAM,UB1,CHR,MIN,BN,DM,DMC,FLR,IDR]);
+  const M_AREA_PIECES = (1<<UB1)|(1<<BN)|(1<<DM)|(1<<BKG)|(1<<MIN)|(1<<SAM)|(1<<SAL)|(1<<CDR)|(1<<SHG)|(1<<WCH)|(1<<WIZ)|(1<<HYD)|(1<<FLR)|(1<<IDR);
+  const M2_AREA_PIECES= (1<<(MCH-31));
+  const M_HEAVY_SPEC  = (1<<UB1)|(1<<BN)|(1<<DM)|(1<<DMC)|(1<<BKG)|(1<<CDR)|(1<<WIZ)|(1<<HYD)|(1<<SHG)|(1<<WCH)|(1<<MIN)|(1<<SNP)|(1<<SUP)|(1<<SPD)|(1<<SAL)|(1<<SAM)|(1<<DEK)|(1<<CHR)|(1<<FF)|(1<<CKG)|(1<<FLR)|(1<<IDR);
+  const M2_HEAVY_SPEC = (1<<(AMZ-31))|(1<<(ARB-31))|(1<<(MCH-31));
+  const KING_ATK_W    = {[P]:0,[N]:2,[B]:2,[R]:3,[Q]:5,[CHC]:5,[ARB]:4,[AMZ]:6,[MCH]:6,[SUP]:4,[SNP]:3,[SPD]:4,[SAL]:3,[CDR]:6,[BKG]:5,[DEK]:3,[SHG]:4,[FF]:2,[WCH]:3,[MAN]:1,[WIZ]:4,[SAM]:3,[UB1]:7,[CHR]:2,[MIN]:4,[HYD]:5,[BN]:7,[DM]:7,[DMC]:4,[FLR]:4,[IDR]:5};
+
+  class Evaluator {
+    constructor(){
+      this.seeUsed = new Uint8Array(MAX_SQ);
+      this.seeFreeze = new Uint8Array(MAX_SQ);
+      this.wPinArr = new Uint8Array(MAX_SQ);
+      this.bPinArr = new Uint8Array(MAX_SQ);
+      this.wAreaThreat = new Uint8Array(MAX_SQ);
+      this.bAreaThreat = new Uint8Array(MAX_SQ);
+      this.wPawns = new Uint8Array(MAX_N);
+      this.bPawns = new Uint8Array(MAX_N);
+      this.wMinPR = new Int8Array(MAX_N);
+      this.bMaxPR = new Int8Array(MAX_N);
+      this.hydSeen = new Uint8Array(MAX_SQ);
+      this.hydStamp = 1;
+      this.idrRVal = new Int32Array(MAX_N);
+      this.idrCVal = new Int32Array(MAX_N);
+      this.idrD1Val = new Int32Array(MAX_N * 2);
+      this.idrD2Val = new Int32Array(MAX_N * 2);
+      this.idrRHit = new Uint8Array(MAX_N);
+      this.idrCHit = new Uint8Array(MAX_N);
+      this.idrD1Hit = new Uint8Array(MAX_N * 2);
+      this.idrD2Hit = new Uint8Array(MAX_N * 2);
+      this.lastHadThreat = false;
+      this.lastKingDangerW = false;
+      this.lastKingDangerB = false;
+      this.lastBackRankW = false;
+      this.lastBackRankB = false;
+      this.lastRawSee = 0;
+    }
+
+    val(a){ return PIECE_VAL[a] || 0; }
+
+    effVal(p, a, side) {
+      if (a === UB1) {
+        return 2600;
+      }
+      if (a === BN) {
+        const st = p.bnSide(side);
+        return 650 + (st.a > 0 ? 800 : 0) + (st.s > 0 ? 550 : 0) + (st.ad || 0) * 300;
+      }
+      if (a === DM) {
+        const st = p.dmSide(side);
+        return 900 + (st.fan || 0) * 140 + (st.fl || 0) * 60 + (st.frz > 0 ? 300 : 0) + (st.cl || 0) * 400;
+      }
+      return PIECE_VAL[a] || 0;
+    }
+
+    _setFreezeMask(p, tr, tc, pieceType, side = 0, forceBnApples = false, idrNextMode = -1) {
+      this.seeFreeze.fill(0);
+      const n = p.n;
+      if (pieceType === IDR && idrNextMode >= 0) {
+        const dirs = idrNextMode === 1 ? VEC.OD : VEC.DD;
+        for (const [dr, dc] of dirs) {
+          let nr = tr + dr, nc = tc + dc;
+          while (p.inB(nr, nc)) {
+            this.seeFreeze[nr * n + nc] = 1;
+            nr += dr; nc += dc;
+          }
+        }
+        return;
+      }
+      let offsets = getFreezeOffsets(pieceType);
+      if (!offsets && pieceType === BN && (forceBnApples || (side && p.bnSide(side).a === 0))) offsets = BN_APPLES;
+      if (!offsets) return;
+      for (const [dr, dc] of offsets) {
+        const nr = tr + dr, nc = tc + dc;
+        if (p.inB(nr, nc)) this.seeFreeze[nr * n + nc] = 1;
+      }
+    }
+
+    fillPinned(p, side, out) {
+      out.fill(0);
+      const kp = p.findK(side);
+      if (!kp) return;
+      const n = p.n, { d: snpD } = snpSpec(n);
+      const [kr, kc] = kp;
+      for (const [dr, dc] of VEC.OD) {
+        let nr = kr + dr, nc = kc + dc, dist = 1, cand = -1;
+        while (p.inB(nr, nc)) {
+          const v = p.b[nr][nc];
+          if (v) {
+            if (v * side > 0) { if (cand >= 0) break; cand = nr * n + nc; }
+            else {
+              if (cand >= 0) {
+                const a = Math.abs(v);
+                if (!p.frozen(nr, nc) && (a === R || a === Q || a === CHC || a === AMZ || a === MCH || a === MIN || a === UB1 || a === BN || a === DM || (a === DMC && dist <= 3) || (a === SNP && dist < snpD) || (a === DEK && dist <= 2))) out[cand] = 1;
+              }
+              break;
+            }
+          }
+          nr += dr; nc += dc; dist++;
+        }
+      }
+      for (const [dr, dc] of VEC.DD) {
+        let nr = kr + dr, nc = kc + dc, dist = 1, cand = -1;
+        while (p.inB(nr, nc)) {
+          const v = p.b[nr][nc];
+          if (v) {
+            if (v * side > 0) { if (cand >= 0) break; cand = nr * n + nc; }
+            else {
+              if (cand >= 0) {
+                const a = Math.abs(v);
+                if (!p.frozen(nr, nc) && (a === B || a === Q || a === ARB || a === AMZ || a === MCH || a === SPD || a === CHR || a === UB1 || a === DM || (a === DMC && dist <= 3))) out[cand] = 1;
+              }
+              break;
+            }
+          }
+          nr += dr; nc += dc; dist++;
+        }
+      }
+    }
+
+    _alignedWithPin(kr, kc, pr, pc, tr, tc) {
+      return (pr - kr) * (tc - kc) === (pc - kc) * (tr - kr);
+    }
+
+    _scanAttackers(p, tr, tc, by, usedArr, pinArr, freezeArr, freezeOwner, kingPos, ignoreR, ignoreC, ignoreR2, ignoreC2, allowRoyal, firstOnly) {
+      let bestVal = Infinity, bestSq = -1, bestType = E;
+      const n = p.n, pm = p.pmask, pm2 = p.pmask2, { d: snpD, w: snpW } = snpSpec(n);
+      const trySq = (nr, nc, okFn) => {
+        if (firstOnly && bestSq >= 0) return;
+        if (!p.inB(nr, nc)) return;
+        if ((nr === ignoreR && nc === ignoreC) || (nr === ignoreR2 && nc === ignoreC2)) return;
+        const sq = nr * n + nc;
+        if (usedArr && usedArr[sq]) return;
+        const v = p.b[nr][nc];
+        if (v * by <= 0) return;
+        const a = Math.abs(v);
+        if (!allowRoyal && royal(a)) return;
+        if (!royal(a) && freezeArr && freezeOwner === -by && freezeArr[sq]) return;
+        if (!okFn(a) || p.frozen(nr, nc, ignoreR, ignoreC, ignoreR2, ignoreC2, usedArr)) return;
+        if (pinArr && pinArr[sq] && kingPos && !this._alignedWithPin(kingPos[0], kingPos[1], nr, nc, tr, tc)) return;
+        const val = this.effVal(p, a, by);
+        if (val < bestVal) { bestVal = val; bestSq = sq; bestType = a; }
+      };
+
+      const pr = tr + by;
+      if (pm & (1 << P)) {
+        trySq(pr, tc - 1, a => a === P);
+        trySq(pr, tc + 1, a => a === P);
+      }
+      if ((pm & M_NJ_ATT) || (pm2 & M2_NJ_ATT)) {
+        for (const [dr, dc] of VEC.NJ) trySq(tr + dr, tc + dc, a => a === N || a === SUP || a === SPD || a === CKG || a === UB1 || a === CHC || a === ARB || a === AMZ);
+      }
+      for (const [dr, dc] of VEC.KJ) trySq(tr + dr, tc + dc, a => a === K || a === CKG || a === SNP || a === FF || a === MAN || a === FLR);
+      if (pm & (1 << BKG)) for (const [dr, dc] of VEC.OD) trySq(tr + dr, tc + dc, a => a === BKG);
+      if (pm & (1 << SAM)) for (const [dr, dc] of VEC.DD) trySq(tr + dr, tc + dc, a => a === SAM);
+      if (pm & M_DJ_ATT)   for (const [dr, dc] of VEC.DJ) trySq(tr + dr, tc + dc, a => a === SUP || a === SPD || a === SAL);
+      if (pm & (1 << SUP)) {
+        for (const [dr, dc] of VEC.CJ) trySq(tr + dr, tc + dc, a => a === SUP);
+        for (const [dr, dc] of VEC.TJ) trySq(tr + dr, tc + dc, a => a === SUP);
+      }
+      if (pm & (1 << CDR)) for (const [dr, dc] of VEC.R2) trySq(tr + dr, tc + dc, a => a === CDR);
+
+      if ((pm & M_DD_SLD) || (pm2 & M2_DD_SLD)) {
+        for (const [dr, dc] of VEC.DD) {
+          let nr = tr + dr, nc = tc + dc, d = 1;
+          while (p.inB(nr, nc)) {
+            const sq = nr * n + nc;
+            const v = ((nr === ignoreR && nc === ignoreC) || (nr === ignoreR2 && nc === ignoreC2)) ? E : p.b[nr][nc];
+            if (v && (!usedArr || !usedArr[sq])) {
+              if (v * by > 0) trySq(nr, nc, a => a === B || a === Q || a === ARB || a === AMZ || a === MCH || a === SPD || a === CHR || a === UB1 || a === DM || (a === DMC && d <= 3));
+              break;
+            }
+            nr += dr; nc += dc; d++;
+          }
+        }
+      }
+      if ((pm & M_OD_SLD) || (pm2 & M2_OD_SLD)) {
+        for (const [dr, dc] of VEC.OD) {
+          let nr = tr + dr, nc = tc + dc, d = 1;
+          while (p.inB(nr, nc)) {
+            const sq = nr * n + nc;
+            const v = ((nr === ignoreR && nc === ignoreC) || (nr === ignoreR2 && nc === ignoreC2)) ? E : p.b[nr][nc];
+            if (v && (!usedArr || !usedArr[sq])) {
+              if (v * by > 0) trySq(nr, nc, a => a === R || a === Q || a === CHC || a === AMZ || a === MCH || a === MIN || a === UB1 || a === BN || a === DM || (a === DMC && d <= 3) || (a === SNP && d < snpD) || (a === DEK && d <= 2));
+              break;
+            }
+            nr += dr; nc += dc; d++;
+          }
+        }
+      }
+      if (pm & (1 << IDR)) {
+        for (const [dr, dc] of VEC.IDR_J) trySq(tr + dr, tc + dc, a => a === IDR);
+      }
+      if (pm & (1 << SNP)) {
+        for (const [dr, dc] of VEC.OD) {
+          for (let w = -snpW; w <= snpW; w++) {
+            trySq(tr + dr * snpD + dc * w, tc + dc * snpD + dr * w, a => a === SNP);
+          }
+        }
+      }
+      return bestSq >= 0 ? { val: bestVal, sq: bestSq, type: bestType } : null;
+    }
+
+    _leastAtt(p, tr, tc, by, usedArr, pinArr, freezeArr, freezeOwner, kingPos, oppPinArr, oppKingPos, ignoreR, ignoreC, ignoreR2, ignoreC2) {
+      const nonRoyal = this._scanAttackers(p, tr, tc, by, usedArr, pinArr, freezeArr, freezeOwner, kingPos, ignoreR, ignoreC, ignoreR2, ignoreC2, false, false);
+      if (nonRoyal) return nonRoyal;
+      // Even a pinned enemy piece still legally guards a square against King capture!
+      const isDefended = this._scanAttackers(p, tr, tc, -by, usedArr, null, freezeArr, freezeOwner, oppKingPos, ignoreR, ignoreC, ignoreR2, ignoreC2, true, true);
+      if (isDefended) return null;
+      return this._scanAttackers(p, tr, tc, by, usedArr, pinArr, freezeArr, freezeOwner, kingPos, ignoreR, ignoreC, ignoreR2, ignoreC2, true, true);
+    }
+
+    _casterHangPenalty(p, fr, fc, s, a, usedArr, pinsReady, freezeArr = null) {
+      if (!p.att(fr, fc, -s)) return 0;
+      if (!pinsReady) {
+        this.fillPinned(p, 1, this.wPinArr);
+        this.fillPinned(p, -1, this.bPinArr);
+      }
+      const oppPinA = s === 1 ? this.bPinArr : this.wPinArr;
+      const ownPinA = s === 1 ? this.wPinArr : this.bPinArr;
+      const oppK = p.findK(-s), ownK = p.findK(s);
+      const attInfo = this._scanAttackers(p, fr, fc, -s, usedArr, oppPinA, freezeArr, freezeArr ? s : 0, oppK, -1, -1, -1, -1, true, false);
+      if (!attInfo) return 0;
+      if (a === BN && p.bnSide(s).a > 0) {
+        return p.bnSide(s).s > 0 ? 800 : 250;
+      }
+      const casterVal = this.effVal(p, a, s);
+      const defInfo = this._scanAttackers(p, fr, fc, s, usedArr, ownPinA, null, 0, ownK, -1, -1, -1, -1, true, true);
+      if (!defInfo) return Math.round(casterVal * 0.78);
+      if (attInfo.val < casterVal) return Math.round((casterVal - attInfo.val) * 0.72);
+      return 0;
+    }
+
+    _scoreBnSwap(p, m, s, oppK) {
+      const bnV = p.b[m.fr][m.fc], allyV = p.b[m.tr][m.tc], allyA = Math.abs(allyV);
+      const bnShield = p.bnSide(s).a > 0;
+      const bnVal = bnShield ? (p.bnSide(s).s > 0 ? 800 : 250) : this.effVal(p, BN, s);
+      const allyVal = royal(allyA) ? 1400 : this.effVal(p, allyA, s);
+      const oppPinA = s === 1 ? this.bPinArr : this.wPinArr;
+      const ownPinA = s === 1 ? this.wPinArr : this.bPinArr;
+      const oppKPos = p.findK(-s), ownKPos = p.findK(s);
+      const sqRisk = (r, c, pieceVal, isShielded, checkPin) => {
+        if (!p.att(r, c, -s)) return 0;
+        const ai = this._scanAttackers(p, r, c, -s, null, checkPin ? oppPinA : null, null, 0, oppKPos, -1, -1, -1, -1, true, false);
+        if (!ai) return 0;
+        const di = this._scanAttackers(p, r, c, s, null, checkPin ? ownPinA : null, null, 0, ownKPos, -1, -1, -1, -1, true, true);
+        return isShielded ? pieceVal : (!di ? pieceVal : Math.max(0, pieceVal - ai.val));
+      };
+      const kingDanger = (kr, kc) => {
+        let dng = p.att(kr, kc, -s) ? 900 : 0;
+        for (const [dr, dc] of VEC.KJ) {
+          const nr = kr + dr, nc = kc + dc;
+          if (p.inB(nr, nc) && p.att(nr, nc, -s)) dng += 90;
+        }
+        return dng;
+      };
+      // Danger before swap
+      const bnBeforeRisk = sqRisk(m.fr, m.fc, bnVal, bnShield, true);
+      const allyBeforeRisk = royal(allyA) ? kingDanger(m.tr, m.tc) : sqRisk(m.tr, m.tc, allyVal, false, true);
+      // Temporarily apply the exact 2-square swap so post-swap attackers/defenders cannot suffer self-defense illusions
+      p.b[m.fr][m.fc] = allyV;
+      p.b[m.tr][m.tc] = bnV;
+      const bnAfterRisk = sqRisk(m.tr, m.tc, bnVal, bnShield, false);
+      const allyAfterRisk = royal(allyA) ? kingDanger(m.fr, m.fc) : sqRisk(m.fr, m.fc, allyVal, false, false);
+      p.b[m.fr][m.fc] = bnV;
+      p.b[m.tr][m.tc] = allyV;
+      let sc = (bnBeforeRisk + allyBeforeRisk) - (bnAfterRisk + allyAfterRisk);
+      if (oppK && (m.tr === oppK[0] || m.tc === oppK[1])) sc += 160;
+      return sc;
+    }
+
+    mcPotionEv(p, fr, fc, s) {
+      const tgts = p.mcPotionTargets(fr, fc, s);
+      const cnt = tgts.length;
+      const mode = p.mcMode[fr][fc];
+      if (!cnt) return { cnt: 0, ev: 0, single: null, mode };
+      let sum = 0;
+      for (let i = 0; i < cnt; i++) {
+        const [tr, tc] = tgts[i];
+        const ta = Math.abs(p.b[tr][tc]);
+        if (mode === 0) {
+          if (ta === BN && p.bnSide(-s).a > 0) {
+            sum += p.bnSide(-s).s === 0 ? 250 : 800;
+          } else {
+            const tv = this.effVal(p, ta, -s);
+            sum += p.dec[tr][tc] === 1 ? Math.round(tv * 0.12) : tv;
+          }
+        } else {
+          const tv = this.effVal(p, ta, -s);
+          if (!p.frozen(tr, tc)) sum += Math.min(950, Math.round(tv * 0.42));
+          else if (p.frz[tr][tc] < 4) sum += Math.min(320, Math.round(tv * 0.16));
+          else sum += 40;
+        }
+      }
+      return { cnt, ev: Math.round(sum / cnt), single: cnt === 1 ? tgts[0] : null, mode };
+    }
+
+    see(p, m, pinsReady = false) {
+      const s = p.t, n = p.n, mv = p.b[m.fr][m.fc], a = Math.abs(mv);
+      const isStatSweep = (a === UB1 && m.sw >= 0 && m.tr === m.fr && m.tc === m.fc);
+      const isStatWipe  = (a === BN  && m.nw >= 0 && m.tr === m.fr && m.tc === m.fc);
+      const oppBnShieldPopVal = () => (p.bnSide(-s).s === 0 ? 250 : 800);
+      this.lastRawSee = 0;
+
+      if (a === UB1 && m.usp >= 0) {
+        this.seeUsed.fill(0);
+        let gain = 0, killPts = 0;
+        for (const [sr, sc] of p.udSpearSqs(m.fr, m.fc, m.usp)) {
+          const v = p.b[sr][sc];
+          if (v * s < 0 && !royal(Math.abs(v))) {
+            const ta = Math.abs(v);
+            const isShieldBn = (ta === BN && p.bnSide(-s).a > 0);
+            if (isShieldBn) {
+              gain += oppBnShieldPopVal();
+            } else {
+              gain += this.effVal(p, ta, -s);
+              killPts += PIECE_VAL[ta] || 0;
+              this.seeUsed[sr * n + sc] = 1;
+            }
+          }
+        }
+        const st = p.ubSide(s);
+        let meterGain = 0;
+        if (st.s === 0 && killPts > 0) {
+          meterGain = (st.p + killPts >= 1200)
+            ? (240 - Math.round((st.p / 1200) * 190))
+            : Math.round((killPts / 1200) * 170);
+        }
+        this.lastRawSee = gain;
+        return gain + meterGain - 60 - this._casterHangPenalty(p, m.fr, m.fc, s, a, this.seeUsed, pinsReady);
+      }
+
+      if (a === BN && m.nad) {
+        this.seeUsed.fill(0);
+        let gain = 0;
+        for (const [sr, sc] of p.bnAppleDropSqs(m.tr, m.tc)) {
+          const v = p.b[sr][sc];
+          if (v * s < 0 && !royal(Math.abs(v))) {
+            const ta = Math.abs(v);
+            const isShieldBn = (ta === BN && p.bnSide(-s).a > 0);
+            gain += isShieldBn ? oppBnShieldPopVal() : this.effVal(p, ta, -s);
+            if (!isShieldBn) this.seeUsed[sr * n + sc] = 1;
+          }
+        }
+        this.lastRawSee = gain;
+        return gain - 300 - this._casterHangPenalty(p, m.fr, m.fc, s, a, this.seeUsed, pinsReady);
+      }
+
+      if (a === BN && m.nsw) { this.lastRawSee = 0; return 0; }
+
+      if (a === FLR && m.flr >= 0) {
+        const pl = p.flrDancePlan(m.fr, m.fc, s, m.flr);
+        if (!pl) { this.lastRawSee = 0; return 0; }
+        if (!pinsReady) {
+          this.fillPinned(p, 1, this.wPinArr);
+          this.fillPinned(p, -1, this.bPinArr);
+        }
+        this.seeUsed.fill(0);
+        this.seeUsed[m.fr * n + m.fc] = 1;
+        let totalGain = 0;
+        for (const [kr, kc, kv] of pl.kills) {
+          const decMult = (p.dec[kr][kc] === 1) ? 0.05 : 1.0;
+          totalGain += Math.round(this.effVal(p, Math.abs(kv), -s) * decMult);
+          this.seeUsed[kr * n + kc] = 1;
+        }
+        if (pl.shieldPops.length) totalGain += oppBnShieldPopVal();
+        this.lastRawSee = totalGain;
+        if (pl.appleBlocked) {
+          const hangPen = this._casterHangPenalty(p, m.fr, m.fc, s, FLR, this.seeUsed, true);
+          return totalGain - hangPen;
+        }
+        const wKing = p.findK(1), bKing = p.findK(-1);
+        this.seeFreeze.fill(0);
+        let freezeOwner = s;
+        const gain = new Int32Array(32);
+        let d = 0;
+        gain[0] = totalGain;
+        const rawFlr = this.effVal(p, FLR, s);
+        let curPieceVal = p.dec[m.fr][m.fc] > 0 ? Math.round(rawFlr * 0.14) : rawFlr;
+        const endR = pl.endR, endC = pl.endC;
+        const ignoreR2 = pl.returned ? -1 : m.fr, ignoreC2 = pl.returned ? -1 : m.fc;
+        let side = -s;
+        while (d < 30) {
+          const pinA = side === 1 ? this.wPinArr : this.bPinArr;
+          const oppPinA = side === 1 ? this.bPinArr : this.wPinArr;
+          const kPos = side === 1 ? wKing : bKing;
+          const oppKPos = side === 1 ? bKing : wKing;
+          const att = this._leastAtt(p, endR, endC, side, this.seeUsed, pinA, this.seeFreeze, freezeOwner, kPos, oppPinA, oppKPos, -1, -1, ignoreR2, ignoreC2);
+          if (!att) break;
+          let recapSplash = 0;
+          if (att.type === CDR || att.type === MIN || att.type === SAM || att.type === SAL) {
+            const ar = (att.sq / n) | 0, ac = att.sq % n;
+            for (const [sr, sc] of p.splashSqs(att.type, ar, ac, endR, endC, 0, -1, 0)) {
+              const ssq = sr * n + sc;
+              if (this.seeUsed[ssq] || (sr === endR && sc === endC)) continue;
+              const sv = p.b[sr][sc];
+              if (sv * side < 0 && !royal(Math.abs(sv))) {
+                const ta = Math.abs(sv);
+                recapSplash += (ta === BN && p.bnSide(-side).a > 0) ? 260 : this.effVal(p, ta, -side);
+                this.seeUsed[ssq] = 1;
+              }
+            }
+          }
+          d++;
+          gain[d] = (curPieceVal + recapSplash) - gain[d - 1];
+          if (Math.max(-gain[d - 1], gain[d]) < 0) break;
+          this.seeUsed[att.sq] = 1;
+          curPieceVal = (att.type === BN && p.bnSide(side).a > 0) ? (p.bnSide(side).s > 0 ? 800 : 250) : att.val;
+          const attIdrM = att.type === IDR ? (p.idrMode[(att.sq / n) | 0][att.sq % n] ^ 1) : -1;
+          this._setFreezeMask(p, endR, endC, att.type, side, false, attIdrM);
+          freezeOwner = side;
+          side = -side;
+        }
+        while (d > 0) {
+          gain[d - 1] = -Math.max(-gain[d - 1], gain[d]);
+          d--;
+        }
+        return gain[0];
+      }
+
+      if (m.gr) {
+        const tg = p.b[m.tr][m.tc];
+        if (!tg) { this.lastRawSee = 0; return 0; }
+        const ta = Math.abs(tg);
+        const gainVal = (ta === BN && p.bnSide(-s).a > 0) ? oppBnShieldPopVal() : Math.round(this.effVal(p, ta, -s) * 0.85);
+        this.lastRawSee = gainVal;
+        return gainVal - this._casterHangPenalty(p, m.fr, m.fc, s, a, null, pinsReady);
+      }
+
+      if (m.hb >= 0) {
+        let sum = 0, hits = 0;
+        for (const [sr, sc] of p.hydSpraySqs(m.fr, m.fc, m.hb)) {
+          const tg = p.b[sr][sc];
+          if (tg * s < 0 && !royal(Math.abs(tg)) && p.dec[sr][sc] === 0) {
+            const ta = Math.abs(tg);
+            if (ta === BN && p.bnSide(-s).a > 0) sum += Math.round(oppBnShieldPopVal() * 0.85);
+            else sum += Math.round(this.effVal(p, ta, -s) * 0.65);
+            hits++;
+          }
+        }
+        const raw = sum + (hits >= 2 ? (hits - 1) * 35 : 0);
+        this.lastRawSee = raw;
+        return raw - this._casterHangPenalty(p, m.fr, m.fc, s, a, null, pinsReady);
+      }
+
+      if (a === DM && m.dfrz) {
+        this.seeFreeze.fill(0);
+        let sum = 0, hits = 0;
+        for (const [sr, sc] of p.dmFreezeSqs(m.fr, m.fc)) {
+          this.seeFreeze[sr * n + sc] = 1;
+          const tg = p.b[sr][sc];
+          if (tg * s < 0 && !royal(Math.abs(tg))) {
+            const ta = Math.abs(tg);
+            const tv = this.effVal(p, ta, -s);
+            if (!p.frozen(sr, sc)) {
+              sum += Math.min(620, Math.round(tv * 0.30));
+              hits++;
+            } else if (p.frz[sr][sc] < 2) {
+              sum += Math.min(160, Math.round(tv * 0.10));
+            }
+          }
+        }
+        const raw = sum + (hits >= 2 ? (hits - 1) * 45 : 0);
+        this.lastRawSee = raw;
+        const val = raw - 300;
+        return val - this._casterHangPenalty(p, m.fr, m.fc, s, a, null, pinsReady, this.seeFreeze);
+      }
+
+      const isDmClone = (a === DM && !!m.dcl);
+      const cap = isDmClone ? E : p.b[m.tr][m.tc];
+      const hitsShieldedBn = (!m.bl && !isStatSweep && !isStatWipe && !isDmClone && cap && Math.abs(cap) === BN && p.bnSide(-s).a > 0);
+
+      this.seeUsed.fill(0);
+      let splashGain = 0, ubSplashKillRaw = 0, mcSingleFreezeSq = -1;
+      if (a === MCH && !m.pr) {
+        const mcInfo = this.mcPotionEv(p, m.fr, m.fc, s);
+        if (mcInfo.cnt > 0) {
+          splashGain += mcInfo.ev;
+          if (mcInfo.single) {
+            const [mr, mc] = mcInfo.single;
+            const mta = Math.abs(p.b[mr][mc]);
+            if (mcInfo.mode === 0 && !(mta === BN && p.bnSide(-s).a > 0)) this.seeUsed[mr * n + mc] = 1;
+            else if (mcInfo.mode === 1) mcSingleFreezeSq = mr * n + mc;
+          }
+        }
+      }
+      if ((!hitsShieldedBn && (a === SAL || a === CDR || a === SAM || a === MIN || (a === DM && m.dfan))) || (a === BKG && m.bl) || (a === UB1 && m.sw >= 0)) {
+        const effTr = (a === UB1 && hitsShieldedBn) ? m.fr : m.tr;
+        const effTc = (a === UB1 && hitsShieldedBn) ? m.fc : m.tc;
+        for (const [sr, sc] of p.splashSqs(a, m.fr, m.fc, effTr, effTc, m.bl, m.sw, m.dfan ? 1 : 0)) {
+          if (!isStatSweep && ((sr === effTr && sc === effTc) || (sr === m.fr && sc === m.fc))) continue;
+          const v = p.b[sr][sc];
+          if (v * s < 0 && !royal(Math.abs(v))) {
+            const ta = Math.abs(v);
+            const isShieldedSplashBn = (ta === BN && p.bnSide(-s).a > 0);
+            if (isShieldedSplashBn) {
+              splashGain += oppBnShieldPopVal();
+            } else {
+              splashGain += this.effVal(p, ta, -s);
+              ubSplashKillRaw += PIECE_VAL[ta] || 0;
+              this.seeUsed[sr * n + sc] = 1;
+            }
+          }
+        }
+      }
+      if (a === BN && m.nw >= 0) {
+        const dir = BN_DIRS[m.nw];
+        if (dir) {
+          const effTr = hitsShieldedBn ? m.fr : m.tr;
+          const effTc = hitsShieldedBn ? m.fc : m.tc;
+          let sr = effTr + dir.dr, sc = effTc + dir.dc;
+          while (p.inB(sr, sc)) {
+            if (isStatWipe || ((sr !== effTr || sc !== effTc) && (sr !== m.fr || sc !== m.fc))) {
+              const v = p.b[sr][sc];
+              if (v && !royal(Math.abs(v))) {
+                const ta = Math.abs(v);
+                const vSide = v > 0 ? 1 : -1;
+                const isShieldedSplashBn = (ta === BN && p.bnSide(vSide).a > 0);
+                const pts = isShieldedSplashBn ? (p.bnSide(vSide).s === 0 ? 250 : 800) : this.effVal(p, ta, vSide);
+                splashGain += (v * s < 0 ? pts : -pts);
+                if (!isShieldedSplashBn) this.seeUsed[sr * n + sc] = 1;
+              }
+            }
+            sr += dir.dr; sc += dir.dc;
+          }
+        }
+      }
+      if (m.bl || isStatSweep || isStatWipe) {
+        this.lastRawSee = splashGain;
+        const hangPen = this._casterHangPenalty(p, m.fr, m.fc, s, a, this.seeUsed, pinsReady);
+        if (isStatSweep) {
+          const swChargeCost = ubSplashKillRaw >= 1200 ? 0 : 60;
+          return splashGain - swChargeCost - hangPen;
+        }
+        if (isStatWipe) return splashGain - 550 - hangPen;
+        return splashGain - hangPen;
+      }
+
+      if (!pinsReady) {
+        this.fillPinned(p, 1, this.wPinArr);
+        this.fillPinned(p, -1, this.bPinArr);
+      }
+      const wKing = p.findK(1), bKing = p.findK(-1);
+
+      // Attacking or polymorphing a shielded Newton ONLY shatters his Apple Shield (activates 4-diag Time-Stop & recharges Wipeout)
+      if (hitsShieldedBn) {
+        const oppBn = p.bnSide(-s);
+        let maxWipeBacklash = 0;
+        for (const [dr, dc] of VEC.OD) {
+          let rayLoss = 0, sr = m.tr + dr, sc = m.tc + dc;
+          while (p.inB(sr, sc)) {
+            if (sr !== m.fr || sc !== m.fc) {
+              const v = p.b[sr][sc];
+              if (v && !royal(Math.abs(v))) {
+                const pts = this.effVal(p, Math.abs(v), v > 0 ? 1 : -1);
+                rayLoss += (v * s > 0 ? pts : -pts);
+              }
+            }
+            sr += dr; sc += dc;
+          }
+          if (rayLoss > maxWipeBacklash) maxWipeBacklash = rayLoss;
+        }
+        const backlashPenalty = oppBn.s === 0
+          ? Math.min(340, Math.round(maxWipeBacklash * 0.20))
+          : Math.min(120, Math.round(maxWipeBacklash * 0.08));
+        this.seeUsed[m.fr * n + m.fc] = 1;
+        const pinA = s === 1 ? this.wPinArr : this.bPinArr;
+        const oppPinA = s === 1 ? this.bPinArr : this.wPinArr;
+        const kPos = s === 1 ? wKing : bKing;
+        const oppKPos = s === 1 ? bKing : wKing;
+        // v47 Fix (T5): Popping Newton's Apple Shield immediately freezes all 4 diagonal neighbors (BN_APPLES)!
+        this._setFreezeMask(p, m.tr, m.tc, BN, -s, true);
+        const secondAtt = this._leastAtt(p, m.tr, m.tc, s, this.seeUsed, pinA, this.seeFreeze, -s, kPos, oppPinA, oppKPos, -1, -1, -1, -1);
+        const attVal = this.effVal(p, a, s);
+        const stayHangPen = this._casterHangPenalty(p, m.fr, m.fc, s, a, this.seeUsed, true);
+        const popReward = oppBnShieldPopVal() + (secondAtt ? 420 : 0);
+        const diagFreezeRisk = (!royal(a) && Math.abs(m.fr - m.tr) === 1 && Math.abs(m.fc - m.tc) === 1)
+          ? Math.min(360, Math.round(attVal * 0.30)) : 0;
+        const swCost = (a === UB1 && m.sw >= 0) ? (ubSplashKillRaw >= 1200 ? 0 : 60) : 0;
+        const nwCost = (a === BN && m.nw >= 0) ? 550 : 0;
+        this.lastRawSee = popReward + splashGain;
+        return popReward - backlashPenalty - stayHangPen - diagFreezeRisk + splashGain - swCost - nwCost;
+      }
+
+      const landPiece = isDmClone ? DMC : (m.poly ? MAN : (m.pr ? m.pr : a));
+      const landIdrMode = (landPiece === IDR && !m.pr) ? (p.idrMode[m.fr][m.fc] ^ 1) : -1;
+      this._setFreezeMask(p, m.tr, m.tc, landPiece, s, false, landIdrMode);
+      if (mcSingleFreezeSq >= 0) this.seeFreeze[mcSingleFreezeSq] = 1;
+      let freezeOwner = s;
+
+      const gain = new Int32Array(32);
+      let d = 0;
+      const capDecayMult = (cap && p.dec[m.tr][m.tc] === 1 && !royal(Math.abs(cap))) ? 0.05 : 1.0;
+      if (m.ep) this.seeUsed[m.fr * n + m.tc] = 1;
+
+      let curPieceVal = 0;
+      let moveChargeCost = 0;
+      let directCapVal = 0;
+
+      if (m.poly) {
+        directCapVal = cap ? Math.round(this.effVal(p, Math.abs(cap), -s) * capDecayMult) : 0;
+        gain[0] = directCapVal + this.val(MAN);
+        curPieceVal = this.val(MAN);
+      } else if (isDmClone) {
+        gain[0] = this.val(DMC);
+        curPieceVal = this.val(DMC);
+        moveChargeCost = 400 + this._casterHangPenalty(p, m.fr, m.fc, s, a, null, true);
+      } else {
+        const capA = cap ? Math.abs(cap) : 0;
+        directCapVal = cap ? Math.round(this.effVal(p, capA, -s) * capDecayMult) : 0;
+        const directCapRaw = cap ? (PIECE_VAL[capA] || 0) : 0;
+        if (a === UB1 && m.sw >= 0) {
+          const totKill = directCapRaw + ubSplashKillRaw;
+          moveChargeCost = totKill >= 1200 ? 0 : 60;
+        } else if (a === BN && m.nw >= 0) {
+          moveChargeCost = 550;
+        } else if (a === DM && m.dfan) {
+          moveChargeCost = 140;
+        }
+        gain[0] = directCapVal + (m.ep ? 100 : 0) + (m.pr ? this.effVal(p, m.pr, s) - 100 : 0) + splashGain;
+        if (a === BN && !m.pr && p.bnSide(s).a > 0) {
+          this.seeUsed[m.fr * n + m.fc] = 1;
+          const oppPinA = s === 1 ? this.bPinArr : this.wPinArr;
+          const oppKPos = s === 1 ? bKing : wKing;
+          const att1 = this._scanAttackers(p, m.tr, m.tc, -s, this.seeUsed, oppPinA, this.seeFreeze, s, oppKPos, cap ? m.tr : -1, cap ? m.tc : -1, m.fr, m.fc, true, false);
+          if (!att1) {
+            this.lastRawSee = gain[0];
+            return gain[0] - moveChargeCost;
+          }
+          this.seeUsed[att1.sq] = 1;
+          const att2 = this._scanAttackers(p, m.tr, m.tc, -s, this.seeUsed, oppPinA, this.seeFreeze, s, oppKPos, cap ? m.tr : -1, cap ? m.tc : -1, m.fr, m.fc, true, false);
+          const shieldLoss = (p.bnSide(s).s > 0 ? 800 : 250) + (att2 ? 160 : 0);
+          // v47 Fix (T6): Shielded Newton self-pop dive activates 4-diag Time-Stop & reloads Wipeout -> never pruned blind in qsearch!
+          let diagFreezeBonus = p.bnSide(s).s === 0 ? 550 : 0;
+          for (const [ddr, ddc] of BN_APPLES) {
+            const nr = m.tr + ddr, nc = m.tc + ddc;
+            if (p.inB(nr, nc) && p.b[nr][nc] * s < 0 && !royal(Math.abs(p.b[nr][nc]))) {
+              diagFreezeBonus += Math.min(350, Math.round((PIECE_VAL[Math.abs(p.b[nr][nc])] || 0) / 3));
+            }
+          }
+          this.lastRawSee = gain[0] + diagFreezeBonus - 120;
+          return gain[0] - moveChargeCost - shieldLoss;
+        }
+        this.seeUsed[m.fr * n + m.fc] = 1;
+        const selfDec = p.dec[m.fr][m.fc];
+        const rawAttVal = m.pr ? this.effVal(p, m.pr, s) : this.effVal(p, a, s);
+        curPieceVal = selfDec > 0 ? Math.round(rawAttVal * 0.14) : rawAttVal;
+      }
+
+      const ignoreR = cap ? m.tr : -1, ignoreC = cap ? m.tc : -1;
+      const ignoreR2 = (m.poly || isDmClone) ? -1 : m.fr, ignoreC2 = (m.poly || isDmClone) ? -1 : m.fc;
+      let side = -s;
+
+      while (d < 30) {
+        const pinA = side === 1 ? this.wPinArr : this.bPinArr;
+        const oppPinA = side === 1 ? this.bPinArr : this.wPinArr;
+        const kPos = side === 1 ? wKing : bKing;
+        const oppKPos = side === 1 ? bKing : wKing;
+        const att = this._leastAtt(p, m.tr, m.tc, side, this.seeUsed, pinA, this.seeFreeze, freezeOwner, kPos, oppPinA, oppKPos, ignoreR, ignoreC, ignoreR2, ignoreC2);
+        if (!att) break;
+        // v47 Fix (T10 & R5): Account for mandatory oversplash/cleave/bomb when CDR/MIN/SAM/SAL recaptures at d >= 1!
+        let recapSplash = 0;
+        if (att.type === CDR || att.type === MIN || att.type === SAM || att.type === SAL) {
+          const ar = (att.sq / n) | 0, ac = att.sq % n;
+          for (const [sr, sc] of p.splashSqs(att.type, ar, ac, m.tr, m.tc, 0, -1, 0)) {
+            const ssq = sr * n + sc;
+            if (this.seeUsed[ssq] || (sr === m.tr && sc === m.tc)) continue;
+            const sv = p.b[sr][sc];
+            if (sv * side < 0 && !royal(Math.abs(sv))) {
+              const ta = Math.abs(sv);
+              recapSplash += (ta === BN && p.bnSide(-side).a > 0) ? 260 : this.effVal(p, ta, -side);
+              this.seeUsed[ssq] = 1;
+            }
+          }
+        }
+        d++;
+        gain[d] = (curPieceVal + recapSplash) - gain[d - 1];
+        if (Math.max(-gain[d - 1], gain[d]) < 0) break;
+        this.seeUsed[att.sq] = 1;
+        curPieceVal = (att.type === BN && p.bnSide(side).a > 0) ? (p.bnSide(side).s > 0 ? 800 : 250) : att.val;
+        const attIdrM = att.type === IDR ? (p.idrMode[(att.sq / n) | 0][att.sq % n] ^ 1) : -1;
+        this._setFreezeMask(p, m.tr, m.tc, att.type, side, false, attIdrM);
+        freezeOwner = side;
+        side = -side;
+      }
+      while (d > 0) {
+        gain[d - 1] = -Math.max(-gain[d - 1], gain[d]);
+        d--;
+      }
+      const orderSee = gain[0] - moveChargeCost;
+      // v47 Fix (T9): Preserve pure tactical splash/capture impact in lastRawSee for multi-square area strikers
+      if (a === CDR || a === MIN || a === SAM || a === SAL || a === MCH || (a === DM && m.dfan) || (a === UB1 && m.sw >= 0) || (a === BN && m.nw >= 0)) {
+        this.lastRawSee = Math.max(gain[0], splashGain + directCapVal - 200);
+      } else {
+        this.lastRawSee = orderSee;
+      }
+      return orderSee;
+    }
+
+    _sliderMob(p, r, c, s, dirs, maxD = p.n) {
+      let open = 0;
+      for (const [dr, dc] of dirs) {
+        let nr = r + dr, nc = c + dc, d = 1;
+        while (p.inB(nr, nc) && d <= maxD) {
+          const v = p.b[nr][nc];
+          if (v * s > 0) break;
+          open++;
+          if (v) break;
+          nr += dr; nc += dc; d++;
+        }
+      }
+      return open;
+    }
+
+    _fillAreaThreats(p, by, outArr) {
+      outArr.fill(0);
+      if (!(p.pmask & M_AREA_PIECES) && !(p.pmask2 & M2_AREA_PIECES)) return;
+      const n = p.n;
+      const mark = (r, c, level) => {
+        if (!p.inB(r, c)) return;
+        const idx = r * n + c;
+        if (level > outArr[idx]) outArr[idx] = level;
+      };
+      // Lightweight 1-turn immediate area threats ONLY (zero inner-loop p.att() bottlenecks; ab/qsearch handles multi-step combos!)
+      for (let r = 0; r < n; r++) {
+        const row = p.b[r];
+        for (let c = 0; c < n; c++) {
+          const v = row[c];
+          if (v * by <= 0 || p.frozen(r, c)) continue;
+          const a = Math.abs(v);
+          if (a === UB1) {
+            const ubSt = p.ubSide(by);
+            if (ubSt.s > 0) {
+              for (let sw = 0; sw < 8; sw++) {
+                for (const [sr, sc] of p.ubSweepSqs(r, c, sw)) mark(sr, sc, 3);
+              }
+            }
+            if (ubSt.sp > 0) {
+              for (const [dr, dc] of VEC.CJ) mark(r + dr, c + dc, 2);
+            }
+          } else if (a === BN) {
+            const bnSt = p.bnSide(by);
+            if (bnSt.s > 0) {
+              for (const [dr, dc] of VEC.OD) {
+                let sr = r + dr, sc = c + dc;
+                while (p.inB(sr, sc)) { mark(sr, sc, 3); sr += dr; sc += dc; }
+              }
+            }
+            if (bnSt.ad > 0) {
+              for (const [dr, dc] of VEC.BN_DROP) {
+                const tr = r + dr, tc = c + dc;
+                if (p.inB(tr, tc)) {
+                  mark(tr, tc, 1);
+                  for (const [odr, odc] of VEC.OD) mark(tr + odr, tc + odc, 1);
+                }
+              }
+            }
+          } else if (a === DM) {
+            if (p.dmSide(by).frz > 0) {
+              for (const [sr, sc] of p.dmFreezeSqs(r, c)) mark(sr, sc, 1);
+            }
+          } else if (a === BKG) {
+            for (const [dr, dc] of VEC.OD) {
+              if (p.inB(r + dr * 2, c + dc * 2)) {
+                for (const [sr, sc] of p.splashSqs(BKG, r, c, r + dr * 2, c + dc * 2, 1)) mark(sr, sc, 2);
+              }
+            }
+          } else if (a === MIN) {
+            for (const [dr, dc] of VEC.OD) {
+              let nr = r + dr, nc = c + dc;
+              while (p.inB(nr, nc)) {
+                if (p.b[nr][nc] * by > 0) break;
+                for (const [sr, sc] of p.splashSqs(MIN, r, c, nr, nc)) mark(sr, sc, 2);
+                if (p.b[nr][nc]) break;
+                nr += dr; nc += dc;
+              }
+            }
+          } else if (a === SAM) {
+            for (const [dr, dc] of VEC.DD) {
+              const nr = r + dr, nc = c + dc;
+              if (p.inB(nr, nc) && p.b[nr][nc] * by <= 0) {
+                for (const [sr, sc] of p.splashSqs(SAM, r, c, nr, nc)) mark(sr, sc, 2);
+              }
+            }
+          } else if (a === SAL) {
+            for (const [dr, dc] of VEC.DJ) {
+              const nr = r + dr, nc = c + dc;
+              if (p.inB(nr, nc) && p.b[nr][nc] * by <= 0) {
+                for (const [sr, sc] of p.splashSqs(SAL, r, c, nr, nc)) mark(sr, sc, 2);
+              }
+            }
+          } else if (a === CDR) {
+            for (const [dr, dc] of VEC.R2) {
+              const nr = r + dr, nc = c + dc;
+              if (p.inB(nr, nc) && p.b[nr][nc] * by <= 0) {
+                for (const [sr, sc] of p.splashSqs(CDR, r, c, nr, nc)) mark(sr, sc, 2);
+              }
+            }
+          } else if (a === SHG || a === WCH || a === WIZ) {
+            const offs = a === SHG ? VEC.SHG_GRAB : (a === WCH ? VEC.NJ : VEC.WIZ_J);
+            for (const [dr, dc] of offs) mark(r + dr, c + dc, 2);
+          } else if (a === HYD) {
+            for (let hb = 0; hb < 12; hb++) {
+              for (const [sr, sc] of p.hydSpraySqs(r, c, hb)) mark(sr, sc, 2);
+            }
+          } else if (a === FLR) {
+            for (let dir = 0; dir < 8; dir++) {
+              const f1r = r + FLR_LOOPS[dir][0].f[0], f1c = c + FLR_LOOPS[dir][0].f[1];
+              if (!p.inB(f1r, f1c)) continue;
+              const tv = p.b[f1r][f1c];
+              if (tv * by < 0 && !royal(Math.abs(tv))) {
+                const pl = p.flrDancePlan(r, c, by, dir);
+                if (pl) {
+                  for (const [kr, kc] of pl.kills) mark(kr, kc, 3);
+                  for (const [sr, sc] of pl.shieldPops) mark(sr, sc, 3);
+                }
+              }
+            }
+          } else if (a === IDR) {
+            const nextM = p.idrMode[r][c] ^ 1;
+            const rHit = this.idrRHit, cHit = this.idrCHit, d1Hit = this.idrD1Hit, d2Hit = this.idrD2Hit;
+            if (nextM === 1) { rHit.fill(0); cHit.fill(0); }
+            else { d1Hit.fill(0); d2Hit.fill(0); }
+            const regDest = (nr, nc) => {
+              if (nextM === 1) { rHit[nr] = 1; cHit[nc] = 1; }
+              else { d1Hit[nr - nc + n] = 1; d2Hit[nr + nc] = 1; }
+            };
+            for (const [dr, dc] of VEC.IDR_J) {
+              const nr = r + dr, nc = c + dc;
+              if (p.inB(nr, nc) && p.b[nr][nc] * by <= 0) regDest(nr, nc);
+            }
+            for (let er = 0; er < n; er++) {
+              const erow = p.b[er];
+              for (let ec = 0; ec < n; ec++) {
+                const ev = erow[ec];
+                if (ev * by < 0 && !royal(Math.abs(ev)) && (PIECE_VAL[Math.abs(ev)] || 0) >= 500 && !p.frozen(er, ec)) {
+                  const hit = nextM === 1 ? (rHit[er] || cHit[ec]) : (d1Hit[er - ec + n] || d2Hit[er + ec]);
+                  if (hit) mark(er, ec, 1);
+                }
+              }
+            }
+          } else if (a === MCH) {
+            const mcLvl = p.mcMode[r][c] === 0 ? 3 : 2;
+            for (const [dr, dc] of VEC.MCH_ZONE) mark(r + dr, c + dc, mcLvl);
+          }
+        }
+      }
+    }
+
+    // Fast 3-tier 1-ply area-threat map used inside ab() & scoreM():
+    //   3 = Always-lethal immediate strike (Wipeout, Sweep, Bakugo, Hydra, Grab/Poly, Splash) -> flags both fromAttacked & toAttacked
+    //   2 = Occupied high-value target under limited-charge Spear / Apple Drop / Freeze -> flags fromAttacked (isEscape) only
+    //   1 = Empty square under limited-charge Spear / Apple Drop / Freeze -> warns heavy pieces (>=500) in toAttacked without disabling LMR
+    _fillImmediateAreaThreats(p, by, outArr) {
+      outArr.fill(0);
+      if (!(p.pmask & M_AREA_PIECES) && !(p.pmask2 & M2_AREA_PIECES)) return;
+      const n = p.n;
+      const mark = (r, c, lvl = 3) => {
+        if (!p.inB(r, c)) return;
+        const idx = r * n + c;
+        if (lvl > outArr[idx]) outArr[idx] = lvl;
+      };
+      const markLimited = (r, c, minV) => {
+        if (!p.inB(r, c)) return;
+        const idx = r * n + c;
+        const tv = p.b[r][c];
+        if (tv * by < 0 && !royal(Math.abs(tv)) && (PIECE_VAL[Math.abs(tv)] || 0) >= minV) {
+          if (2 > outArr[idx]) outArr[idx] = 2;
+        } else if (outArr[idx] === 0) {
+          outArr[idx] = 1;
+        }
+      };
+      for (let r = 0; r < n; r++) {
+        const row = p.b[r];
+        for (let c = 0; c < n; c++) {
+          const v = row[c];
+          if (v * by <= 0 || p.frozen(r, c)) continue;
+          const a = Math.abs(v);
+          if (a === HYD) {
+            for (let hb = 0; hb < 12; hb++) for (const [sr, sc] of p.hydSpraySqs(r, c, hb)) mark(sr, sc, 3);
+          } else if (a === BKG) {
+            for (const [dr, dc] of VEC.OD) if (p.inB(r + dr * 2, c + dc * 2)) for (const [sr, sc] of p.splashSqs(BKG, r, c, r + dr * 2, c + dc * 2, 1)) mark(sr, sc, 3);
+          } else if (a === SHG || a === WCH || a === WIZ) {
+            const offs = a === SHG ? VEC.SHG_GRAB : (a === WCH ? VEC.NJ : VEC.WIZ_J);
+            for (const [dr, dc] of offs) mark(r + dr, c + dc, 3);
+          } else if (a === UB1) {
+            const ubSt = p.ubSide(by);
+            if (ubSt.s > 0) for (let sw = 0; sw < 8; sw++) for (const [sr, sc] of p.ubSweepSqs(r, c, sw)) mark(sr, sc, 3);
+            if (ubSt.sp > 0) for (const [dr, dc] of VEC.CJ) markLimited(r + dr, c + dc, 300);
+          } else if (a === BN) {
+            const bnSt = p.bnSide(by);
+            if (bnSt.s > 0) {
+              for (const [dr, dc] of VEC.OD) {
+                let sr = r + dr, sc = c + dc;
+                while (p.inB(sr, sc)) { mark(sr, sc, 3); sr += dr; sc += dc; }
+              }
+            }
+            if (bnSt.ad > 0) {
+              for (const [dr, dc] of VEC.BN_DROP) {
+                const tr = r + dr, tc = c + dc;
+                if (p.inB(tr, tc)) {
+                  markLimited(tr, tc, 500);
+                  for (const [odr, odc] of VEC.OD) markLimited(tr + odr, tc + odc, 500);
+                }
+              }
+            }
+          } else if (a === DM && p.dmSide(by).frz > 0) {
+            for (const [sr, sc] of p.dmFreezeSqs(r, c)) markLimited(sr, sc, 600);
+          } else if (a === MIN) {
+            for (const [dr, dc] of VEC.OD) {
+              let nr = r + dr, nc = c + dc;
+              while (p.inB(nr, nc)) {
+                if (p.b[nr][nc] * by > 0) break;
+                for (const [sr, sc] of p.splashSqs(MIN, r, c, nr, nc)) mark(sr, sc, 3);
+                if (p.b[nr][nc]) break;
+                nr += dr; nc += dc;
+              }
+            }
+          } else if (a === SAM) {
+            for (const [dr, dc] of VEC.DD) if (p.inB(r + dr, c + dc) && p.b[r + dr][c + dc] * by <= 0) for (const [sr, sc] of p.splashSqs(SAM, r, c, r + dr, c + dc)) mark(sr, sc, 3);
+          } else if (a === SAL) {
+            for (const [dr, dc] of VEC.DJ) if (p.inB(r + dr, c + dc) && p.b[r + dr][c + dc] * by <= 0) for (const [sr, sc] of p.splashSqs(SAL, r, c, r + dr, c + dc)) mark(sr, sc, 3);
+          } else if (a === CDR) {
+            for (const [dr, dc] of VEC.R2) if (p.inB(r + dr, c + dc) && p.b[r + dr][c + dc] * by <= 0) for (const [sr, sc] of p.splashSqs(CDR, r, c, r + dr, c + dc)) mark(sr, sc, 3);
+          } else if (a === FLR) {
+            for (let dir = 0; dir < 8; dir++) {
+              const f1r = r + FLR_LOOPS[dir][0].f[0], f1c = c + FLR_LOOPS[dir][0].f[1];
+              if (!p.inB(f1r, f1c)) continue;
+              const tv = p.b[f1r][f1c];
+              if (tv === E) {
+                // Warn enemy pieces >= 300 in scoreM() not to step onto Florentino's distance-2 Flower Throw squares!
+                mark(f1r, f1c, 3);
+              } else if (tv * by < 0 && !royal(Math.abs(tv))) {
+                const pl = p.flrDancePlan(r, c, by, dir);
+                if (pl) {
+                  for (const [kr, kc] of pl.kills) mark(kr, kc, 3);
+                  for (const [sr, sc] of pl.shieldPops) mark(sr, sc, 3);
+                  for (const [fr2, fc2] of pl.flowers) mark(fr2, fc2, 3);
+                  for (const [pr2, pc2] of pl.pierces) mark(pr2, pc2, 3);
+                }
+              }
+            }
+          } else if (a === IDR) {
+            const nextM = p.idrMode[r][c] ^ 1;
+            const rHit = this.idrRHit, cHit = this.idrCHit, d1Hit = this.idrD1Hit, d2Hit = this.idrD2Hit;
+            if (nextM === 1) { rHit.fill(0); cHit.fill(0); }
+            else { d1Hit.fill(0); d2Hit.fill(0); }
+            const regDest = (nr, nc) => {
+              if (nextM === 1) { rHit[nr] = 1; cHit[nc] = 1; }
+              else { d1Hit[nr - nc + n] = 1; d2Hit[nr + nc] = 1; }
+            };
+            for (const [dr, dc] of VEC.IDR_J) {
+              const nr = r + dr, nc = c + dc;
+              if (p.inB(nr, nc) && p.b[nr][nc] * by <= 0) regDest(nr, nc);
+            }
+            for (let er = 0; er < n; er++) {
+              const erow = p.b[er];
+              for (let ec = 0; ec < n; ec++) {
+                const ev = erow[ec];
+                if (ev * by < 0 && !royal(Math.abs(ev)) && (PIECE_VAL[Math.abs(ev)] || 0) >= 500 && !p.frozen(er, ec)) {
+                  const hit = nextM === 1 ? (rHit[er] || cHit[ec]) : (d1Hit[er - ec + n] || d2Hit[er + ec]);
+                  if (hit) mark(er, ec, 2);
+                }
+              }
+            }
+          } else if (a === MCH) {
+            const mcLvl = p.mcMode[r][c] === 0 ? 3 : 2;
+            for (const [dr, dc] of VEC.MCH_ZONE) mark(r + dr, c + dc, mcLvl);
+          }
+        }
+      }
+    }
+
+    eval(p, mc) {
+      const n = p.n, last = n - 1, half = last / 2, maxDist = last * 2;
+      const maxPhase = n === 10 ? 36 : 24;
+      const sldMul = n === 10 ? 2 : 3;
+      const qMul   = n === 10 ? 1 : 2;
+      const { d: snpD, w: snpW } = snpSpec(n);
+      const passTable = n === 10 ? PASS_BONUS_10 : PASS_BONUS_8;
+      const hasAreaP = ((p.pmask & M_AREA_PIECES) !== 0) || ((p.pmask2 & M2_AREA_PIECES) !== 0);
+
+      let mg = 0, eg = 0, phase = 0;
+      let wBishops = 0, bBishops = 0;
+      let wUndev = 0, bUndev = 0;
+      let wMaters = 0, bMaters = 0, wMinors = 0, bMinors = 0, wHasCK = false, bHasCK = false;
+      let wk = null, bk = null;
+      let wBackInvader = false, bBackInvader = false;
+      let wHasHeavy = false, bHasHeavy = false;
+      let wKingAtkCnt = 0, wKingAtkWt = 0, bKingAtkCnt = 0, bKingAtkWt = 0;
+      let wMaxT = 0, wSecT = 0, bMaxT = 0, bSecT = 0, anyRealAreaThreat = false;
+
+      const wPawns = this.wPawns, bPawns = this.bPawns;
+      const wMinPR = this.wMinPR, bMaxPR = this.bMaxPR;
+      for (let c = 0; c < n; c++) { wPawns[c] = 0; bPawns[c] = 0; wMinPR[c] = n; bMaxPR[c] = -1; }
+
+      for (let r = 0; r < n; r++) {
+        const row = p.b[r], drow = p.dec[r];
+        for (let c = 0; c < n; c++) {
+          const v = row[c];
+          if (!v) continue;
+          const s = v > 0 ? 1 : -1, a = Math.abs(v);
+          const guaranteedDead = (drow[c] === 1 && p.t === -s && !(a === BN && p.bnSide(s).a > 0));
+          if (!guaranteedDead && PHASE_W[a]) phase += PHASE_W[a];
+          if (!guaranteedDead && (a === B || a === CHR)) { if (s > 0) wBishops++; else bBishops++; }
+          if (royal(a)) {
+            if (s > 0) { wk = [r, c]; if (a === CKG) wHasCK = true; }
+            else { bk = [r, c]; if (a === CKG) bHasCK = true; }
+          } else if (!guaranteedDead) {
+            if (MATING_SINGLE.has(a)) { if (s > 0) wMaters++; else bMaters++; }
+            else if (a === B || a === N) { if (s > 0) wMinors++; else bMinors++; }
+          }
+          if (a === P) {
+            if (s > 0) { wPawns[c]++; if (r < wMinPR[c]) wMinPR[c] = r; }
+            else { bPawns[c]++; if (r > bMaxPR[c]) bMaxPR[c] = r; }
+          } else if (!royal(a)) {
+            if (a !== R && a !== MIN && a !== Q && a !== AMZ && a !== MCH && a !== CHC && a !== IDR && a !== BN && a !== UB1 && a !== DM && a !== HYD) {
+              const pr0 = s === 1 ? r : last - r;
+              if (pr0 === last) { if (s > 0) wUndev++; else bUndev++; }
+            }
+            if (a === R || a === Q || a === CHC || a === ARB || a === AMZ || a === MCH || a === MIN || a === UB1 || a === BN || a === DM || a === DMC || a === CDR || a === IDR) {
+              if (s === 1) wHasHeavy = true; else bHasHeavy = true;
+              if (s === 1 && r === 0) bBackInvader = true;
+              else if (s === -1 && r === last) wBackInvader = true;
+            }
+          }
+        }
+      }
+      if (phase > maxPhase) phase = maxPhase;
+      const mgW = phase / maxPhase, egW = 1 - mgW;
+      const isOpening = phase >= Math.round(maxPhase * 0.58);
+      const cLo = (n >> 1) - 1, cHi = n >> 1;
+
+      this.fillPinned(p, 1, this.wPinArr);
+      this.fillPinned(p, -1, this.bPinArr);
+      if (hasAreaP) {
+        this._fillAreaThreats(p, 1, this.wAreaThreat);
+        this._fillAreaThreats(p, -1, this.bAreaThreat);
+      }
+
+      const addThreat = (side, t) => {
+        if (t <= 0) return;
+        if (side === 1) {
+          if (t > wMaxT) { wSecT = wMaxT; wMaxT = t; }
+          else if (t > wSecT) { wSecT = t; }
+        } else {
+          if (t > bMaxT) { bSecT = bMaxT; bMaxT = t; }
+          else if (t > bSecT) { bSecT = t; }
+        }
+      };
+
+      const advScale = 1 + mc.advance;
+      const mobScale = 1 + mc.mob;
+      const safeScale = 1 + mc.safety;
+
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          const v = p.b[r][c];
+          if (!v) continue;
+          const s = v > 0 ? 1 : -1, a = Math.abs(v);
+          const pr = s === 1 ? r : last - r;
+          const adv = last - pr;
+          const base = this.effVal(p, a, s);
+          const centerDist = Math.abs(half - r) + Math.abs(half - c);
+          const oppK = s === 1 ? bk : wk;
+          const ownK = s === 1 ? wk : bk;
+          const dv = p.dec[r][c];
+          const sq = r * n + c;
+          const isPieceFrozen = !royal(a) && p.frozen(r, c);
+
+          let mVal = base, eVal = base;
+          if (a === P) {
+            const inCenter2 = (c >= cLo && c <= cHi);
+            const inCenter4 = (c >= cLo - 1 && c <= cHi + 1);
+            const isRimFile = (c === 0 || c === last);
+            let advBonus = adv * 3 + (inCenter2 ? adv * 3 : (inCenter4 ? adv : 0));
+            if (inCenter2 && (adv === 3 || adv === 4)) advBonus += 16;
+            else if (inCenter4 && adv === 3) advBonus += 7;
+            else if (isRimFile && isOpening && adv >= 2) advBonus -= 10;
+            // Penalize blocking unmoved central pawns (d2/e2, d7/e7) and pushing castled King-shield pawns prematurely
+            if (inCenter2 && adv === 1 && p.inB(r - s, c) && p.b[r - s][c] * s > 0) advBonus -= 18;
+            if (ownK && (ownK[0] === (s === 1 ? last : 0)) && (ownK[1] <= 2 || ownK[1] >= last - 2) && Math.abs(c - ownK[1]) <= 1) {
+              if (adv === 1) advBonus += 12;
+              else if (adv >= 3 && isOpening) advBonus -= 16;
+            }
+            mVal += Math.round(advBonus * advScale);
+            eVal += adv * 9;
+
+            // Connected & Phalanx pawn structure
+            const backR = r + s;
+            const supported = (p.inB(backR, c - 1) && p.b[backR][c - 1] === s * P) || (p.inB(backR, c + 1) && p.b[backR][c + 1] === s * P);
+            const phalanx = (c > 0 && p.b[r][c - 1] === s * P) || (c < last && p.b[r][c + 1] === s * P);
+            if (supported) { mVal += 10; eVal += 12; }
+            if (phalanx)   { mVal += 7;  eVal += 8; }
+
+            // Passed pawn check (O(1) via file extrema!)
+            let passed = true;
+            for (let fc = Math.max(0, c - 1); fc <= Math.min(last, c + 1); fc++) {
+              if (s === 1) { if (bMaxPR[fc] >= 0 && bMaxPR[fc] < r) { passed = false; break; } }
+              else         { if (wMinPR[fc] < n && wMinPR[fc] > r) { passed = false; break; } }
+            }
+            if (passed) {
+              let pb = passTable[adv] || 0;
+              if (p.inB(r - s, c) && p.b[r - s][c] !== E) pb = Math.round(pb * 0.72);
+              mVal += Math.round(pb * 0.55);
+              eVal += pb;
+              if (oppK && adv >= 4) {
+                const okD = Math.max(Math.abs(r - s - oppK[0]), Math.abs(c - oppK[1]));
+                eVal += okD * 6;
+              }
+            }
+          } else if (royal(a)) {
+            const isFlank = (c <= 2 || c >= last - 2);
+            let shield = 0;
+            const sr1 = r - s, sr2 = r - 2 * s;
+            for (let dc = -1; dc <= 1; dc++) {
+              const fc = c + dc;
+              if (!p.inB(r, fc)) continue;
+              if (isFlank) {
+                if (p.inB(sr1, fc) && p.b[sr1][fc] === s * P) shield += 14;
+                else if (p.inB(sr2, fc) && p.b[sr2][fc] === s * P) shield += 7;
+              }
+              // Penalize open files right on or next to the King in middlegame
+              const ownP = s === 1 ? wPawns[fc] : bPawns[fc];
+              if (!ownP) shield -= (dc === 0 ? 18 : 11);
+            }
+            const hasCas = (p.cas & (s === 1 ? 3 : 12)) !== 0;
+            let safeTerm;
+            if (pr === last) {
+              safeTerm = isFlank ? (34 + shield) : (14 + (hasCas ? 14 : 0) + Math.min(0, shield));
+            } else if (pr === last - 1) {
+              safeTerm = -20 + (isFlank ? shield : Math.min(0, shield));
+            } else {
+              safeTerm = -46;
+            }
+            mVal += Math.round(safeTerm * safeScale);
+            eVal += Math.round((last - centerDist) * 7);
+            if (a === CKG) { mVal += 500; eVal += 500; }
+          } else {
+            const ownUndevCnt = s === 1 ? wUndev : bUndev;
+            if (isOpening && pr === last && a !== R && a !== MIN && a !== Q && a !== AMZ && a !== MCH && a !== CHC && a !== IDR && a !== BN && a !== UB1 && a !== DM) mVal -= 24;
+            if (isOpening && (a === Q || a === HYD || a === AMZ || a === MCH) && adv >= 2 && ownUndevCnt >= 2) mVal -= 24;
+            if (isOpening && isCommander(a) && adv >= 3 && ownUndevCnt >= 2) mVal -= 18;
+            if (isOpening && a === R && adv >= 1 && adv <= 3 && ownUndevCnt >= 2) mVal -= 18;
+            if (isOpening && (a === N || a === B) && adv === 2 && c >= cLo - 1 && c <= cHi + 1) mVal += 10;
+            const cScale = (a === R) ? 1.5 : 4.5;
+            const cBonus = Math.round((last - centerDist) * cScale);
+            const cAdj = Math.round(cBonus * mobScale);
+            mVal += cAdj;
+            eVal += Math.round((last - centerDist) * 3.5);
+
+            // King-zone attack accumulation (drives coordinated attacks & King defense)
+            if (oppK) {
+              const kCheb = Math.max(Math.abs(r - oppK[0]), Math.abs(c - oppK[1]));
+              const kManh = Math.abs(r - oppK[0]) + Math.abs(c - oppK[1]);
+              if (kCheb <= 3 && !isPieceFrozen) {
+                const kw = KING_ATK_W[a] || 2;
+                if (s === 1) { bKingAtkCnt++; bKingAtkWt += kw; }
+                else         { wKingAtkCnt++; wKingAtkWt += kw; }
+              }
+              if (kManh <= 4 && mc.kingRing !== 0) {
+                mVal += Math.round(Math.min(base, 950) * mc.kingRing * (5 - kManh) * 0.16);
+              }
+            }
+
+            if (a === N) {
+              if (c === 0 || c === last) { mVal -= 28; eVal -= 20; }
+              if (r === 0 || r === last) { mVal -= 10; eVal -= 8; }
+              // Knight Outpost: supported by own pawn and safe from enemy pawns
+              if (adv >= 3 && adv <= last - 2 && c > 0 && c < last) {
+                const br = r + s, fr = r - s;
+                const supP = (p.inB(br, c - 1) && p.b[br][c - 1] === s * P) || (p.inB(br, c + 1) && p.b[br][c + 1] === s * P);
+                const oppPAtt = (p.inB(fr, c - 1) && p.b[fr][c - 1] === -s * P) || (p.inB(fr, c + 1) && p.b[fr][c + 1] === -s * P);
+                if (supP && !oppPAtt) { mVal += 24; eVal += 16; }
+              }
+            }
+
+            if (!isPieceFrozen) {
+              if (a === R || a === CHC || a === MIN || a === BN) {
+                const mb = this._sliderMob(p, r, c, s, VEC.OD);
+                mVal += mb * sldMul; eVal += mb * sldMul;
+                const ownP = s === 1 ? wPawns[c] : bPawns[c];
+                const oppP = s === 1 ? bPawns[c] : wPawns[c];
+                if (!ownP && !oppP) { mVal += 22; eVal += 16; }
+                else if (!ownP) { mVal += 11; eVal += 8; }
+                if (pr === 1) { mVal += 26; eVal += 36; }
+                else if (pr === 0 && a === BN) { mVal += 38; eVal += 42; }
+                // Trapped corner rook check
+                if (a === R && pr === last && ownK && ownK[0] === r && (p.cas & (s === 1 ? 3 : 12)) === 0) {
+                  if ((c <= 1 && ownK[1] > c && ownK[1] <= 3) || (c >= last - 1 && ownK[1] < c && ownK[1] >= last - 3)) {
+                    mVal -= 32;
+                  }
+                }
+              }
+              else if (a === B || a === CHR || a === ARB) {
+                const mb = this._sliderMob(p, r, c, s, VEC.DD); mVal += mb * sldMul; eVal += mb * sldMul;
+                if (a === ARB && adv >= 3 && adv <= last - 2 && c > 0 && c < last) {
+                  const br = r + s, fr = r - s;
+                  const supP = (p.inB(br, c - 1) && p.b[br][c - 1] === s * P) || (p.inB(br, c + 1) && p.b[br][c + 1] === s * P);
+                  const oppPAtt = (p.inB(fr, c - 1) && p.b[fr][c - 1] === -s * P) || (p.inB(fr, c + 1) && p.b[fr][c + 1] === -s * P);
+                  if (supP && !oppPAtt) { mVal += 16; eVal += 12; }
+                }
+              }
+              else if (a === Q || a === UB1 || a === DM || a === AMZ || a === MCH) { const mb = this._sliderMob(p, r, c, s, VEC.QD); mVal += mb * qMul; eVal += mb * qMul; }
+              else if (a === DMC) { const mb = this._sliderMob(p, r, c, s, VEC.QD, 3); mVal += mb * sldMul; eVal += mb * sldMul; }
+              else if (a === SPD) { const mb = this._sliderMob(p, r, c, s, VEC.DD); mVal += mb * sldMul; eVal += mb * sldMul; }
+              else if (a === DEK) { const mb = this._sliderMob(p, r, c, s, VEC.OD, 2); mVal += mb * 3; eVal += mb * 3; }
+            }
+
+            if (a === BN) {
+              const st = p.bnSide(s);
+              // Base 2700 parity is already computed via effVal(p, BN, s); add only tactical positional/target potential!
+              if (st.a === 0) {
+                let frzSum = 0;
+                for (const [dr, dc] of BN_APPLES) {
+                  const nr = r + dr, nc = c + dc;
+                  if (p.inB(nr, nc) && p.b[nr][nc] * s < 0 && !royal(Math.abs(p.b[nr][nc]))) {
+                    frzSum += Math.min(120, Math.round(this.effVal(p, Math.abs(p.b[nr][nc]), -s) * 0.12));
+                  }
+                }
+                mVal += frzSum; eVal += frzSum;
+              }
+              if (st.s > 0 && !isPieceFrozen) {
+                let bestWipeNet = 0;
+                for (const [dr, dc] of VEC.OD) {
+                  let net = 0, sr = r + dr, sc = c + dc;
+                  while (p.inB(sr, sc)) {
+                    const tg = p.b[sr][sc];
+                    if (tg && !royal(Math.abs(tg))) {
+                      const tgSide = tg > 0 ? 1 : -1;
+                      const pts = (Math.abs(tg) === BN && p.bnSide(tgSide).a > 0) ? 380 : this.effVal(p, Math.abs(tg), tgSide);
+                      net += (tg * s < 0 ? pts : -pts);
+                    }
+                    sr += dr; sc += dc;
+                  }
+                  if (net > bestWipeNet) bestWipeNet = net;
+                }
+                const wipeBonus = Math.min(260, Math.round(bestWipeNet * 0.14));
+                mVal += wipeBonus; eVal += wipeBonus;
+              }
+              if (st.ad > 0 && !isPieceFrozen) {
+                let bestDrop = 0;
+                for (const [dr, dc] of VEC.BN_DROP) {
+                  const tr = r + dr, tc = c + dc;
+                  if (!p.inB(tr, tc)) continue;
+                  let dsum = 0;
+                  for (const [sr, sc] of p.bnAppleDropSqs(tr, tc)) {
+                    const tg = p.b[sr][sc];
+                    if (tg * s < 0 && !royal(Math.abs(tg))) {
+                      dsum += (Math.abs(tg) === BN && p.bnSide(-s).a > 0) ? 380 : this.effVal(p, Math.abs(tg), -s);
+                    }
+                  }
+                  if (dsum > bestDrop) bestDrop = dsum;
+                }
+                const dropPot = Math.min(100, Math.round(bestDrop * 0.07));
+                mVal += dropPot; eVal += dropPot;
+              }
+              if (!isPieceFrozen) {
+                let ringAllies = 0;
+                for (const [dr, dc] of VEC.R3) {
+                  const nr = r + dr, nc = c + dc;
+                  if (p.inB(nr, nc) && p.b[nr][nc] * s > 0) { ringAllies++; if (ringAllies >= 3) break; }
+                }
+                if (ringAllies > 0) { const swMob = 8 + ringAllies * 5; mVal += swMob; eVal += swMob; }
+              }
+            } else if (a === UB1) {
+              const st = p.ubSide(s);
+              // Base 2700 parity is already computed via effVal(p, UB1, s); add only immediate Sweep/Spear target potential!
+              if (!isPieceFrozen) {
+                if (st.s > 0) {
+                  let bestStatVal = 0;
+                  for (let sw = 0; sw < 8; sw++) {
+                    let swSum = 0;
+                    for (const [sr, sc] of p.ubSweepSqs(r, c, sw)) {
+                      const tg = p.b[sr][sc];
+                      if (tg * s < 0 && !royal(Math.abs(tg))) {
+                        swSum += (Math.abs(tg) === BN && p.bnSide(-s).a > 0) ? 380 : this.effVal(p, Math.abs(tg), -s);
+                      }
+                    }
+                    if (swSum > bestStatVal) bestStatVal = swSum;
+                  }
+                  const swBonus = Math.min(240, Math.round(bestStatVal * 0.14));
+                  mVal += swBonus; eVal += swBonus;
+                }
+                if (st.sp > 0) {
+                  let bestSpearVal = 0;
+                  for (let usp = 0; usp < 4; usp++) {
+                    let spSum = 0;
+                    for (const [sr, sc] of p.udSpearSqs(r, c, usp)) {
+                      const tg = p.b[sr][sc];
+                      if (tg * s < 0 && !royal(Math.abs(tg))) {
+                        spSum += (Math.abs(tg) === BN && p.bnSide(-s).a > 0) ? 380 : this.effVal(p, Math.abs(tg), -s);
+                      }
+                    }
+                    if (spSum > bestSpearVal) bestSpearVal = spSum;
+                  }
+                  const spBonus = Math.min(110, Math.round(bestSpearVal * 0.08));
+                  mVal += spBonus; eVal += spBonus;
+                }
+              }
+            } else if (a === DM) {
+              const dmSt = p.dmSide(s);
+              // Base 2700 parity is already computed via effVal(p, DM, s); add lightweight Freeze potential (no 24x p.att() bottleneck!)
+              if (!isPieceFrozen && dmSt.frz > 0) {
+                let frzPot = 0;
+                for (const [nr, nc] of p.dmFreezeSqs(r, c)) {
+                  if (p.b[nr][nc] * s < 0 && !royal(Math.abs(p.b[nr][nc])) && !p.frozen(nr, nc)) {
+                    frzPot += Math.min(180, Math.round(this.effVal(p, Math.abs(p.b[nr][nc]), -s) * 0.10));
+                  }
+                }
+                const dmBonus = Math.min(95, Math.round(frzPot * 0.32));
+                mVal += dmBonus; eVal += dmBonus;
+              }
+            } else if (a === SHG || a === WCH || a === WIZ) {
+              if (!isPieceFrozen) {
+                const offsets = a === SHG ? VEC.SHG_GRAB : (a === WCH ? VEC.NJ : VEC.WIZ_J);
+                let bestTgt = 0, targets = 0;
+                for (const [dr, dc] of offsets) {
+                  const nr = r + dr, nc = c + dc;
+                  if (p.inB(nr, nc) && p.b[nr][nc] * s < 0) {
+                    const ta = Math.abs(p.b[nr][nc]);
+                    if (!royal(ta) && (a === WIZ || p.dec[nr][nc] === 0)) {
+                      targets++;
+                      const tv = (ta === BN && p.bnSide(-s).a > 0) ? 400 : this.val(ta);
+                      if (tv > bestTgt) bestTgt = tv;
+                    }
+                  }
+                }
+                const specPot = Math.min(90, Math.round(bestTgt * 0.08)) + Math.min(3, targets) * 10;
+                mVal += specPot; eVal += Math.round(specPot * 0.9);
+              }
+              if (p.att(r, c, s)) { mVal += 22; eVal += 18; }
+              if (oppK && Math.abs(r - oppK[0]) <= 2 && Math.abs(c - oppK[1]) <= 2 && !p.att(r, c, s)) { mVal -= 40; eVal -= 42; }
+            } else if (a === CDR) {
+              if (!isPieceFrozen) {
+                let safeEscapes = 0;
+                for (const [dr, dc] of VEC.R2) {
+                  const nr = r + dr, nc = c + dc;
+                  if (p.inB(nr, nc) && p.b[nr][nc] * s <= 0 && !p.att(nr, nc, -s, r, c)) safeEscapes++;
+                }
+                if (safeEscapes <= 2) { mVal -= 160; eVal -= 170; }
+                else if (safeEscapes <= 4) { mVal -= 55; eVal -= 60; }
+              }
+              let frzVal = 0;
+              for (const [dr, dc] of VEC.KJ) {
+                const nr = r + dr, nc = c + dc;
+                if (p.inB(nr, nc) && p.b[nr][nc] * s < 0 && !royal(Math.abs(p.b[nr][nc]))) {
+                  frzVal += Math.min(120, Math.round(this.val(Math.abs(p.b[nr][nc])) * 0.14));
+                }
+              }
+              mVal += frzVal; eVal += frzVal;
+            } else if (a === BKG) {
+              if (!isPieceFrozen) {
+                let bestBlast = 0;
+                for (const [dr, dc] of VEC.OD) {
+                  if (p.inB(r + dr * 2, c + dc * 2)) {
+                    let bsum = 0;
+                    for (const [sr, sc] of p.splashSqs(BKG, r, c, r + dr * 2, c + dc * 2, 1)) {
+                      const tg = p.b[sr][sc];
+                      if (tg * s < 0 && !royal(Math.abs(tg))) bsum += this.val(Math.abs(tg));
+                    }
+                    if (bsum > bestBlast) bestBlast = bsum;
+                  }
+                }
+                const bPot = Math.min(110, Math.round(bestBlast * 0.08));
+                mVal += bPot; eVal += Math.round(bPot * 0.9);
+              }
+            } else if (a === DEK || a === FF || a === CHR) {
+              const auraOffsets = a === DEK ? VEC.DEK_AURA : (a === FF ? VEC.FF_AURA : VEC.CHR_AURA);
+              let frzBonus = 0;
+              for (const [dr, dc] of auraOffsets) {
+                const nr = r + dr, nc = c + dc;
+                if (p.inB(nr, nc) && p.b[nr][nc] * s < 0 && !royal(Math.abs(p.b[nr][nc]))) {
+                  frzBonus += Math.min(120, Math.round(this.val(Math.abs(p.b[nr][nc])) * 0.13) + 12);
+                }
+              }
+              mVal += frzBonus; eVal += frzBonus;
+            } else if (a === MIN) {
+              if (!isPieceFrozen) {
+                let bestCleave = 0;
+                for (const [dr, dc] of VEC.OD) {
+                  let nr = r + dr, nc = c + dc;
+                  while (p.inB(nr, nc)) {
+                    const tg = p.b[nr][nc];
+                    if (tg * s > 0) break;
+                    const safeDest = !p.att(nr, nc, -s);
+                    let csum = 0;
+                    for (const [sr, sc] of p.splashSqs(MIN, r, c, nr, nc)) {
+                      const sv = p.b[sr][sc];
+                      if (sv * s < 0 && !royal(Math.abs(sv))) csum += this.val(Math.abs(sv));
+                    }
+                    const dirCap = tg ? this.val(Math.abs(tg)) : 0;
+                    if (!safeDest && (csum + dirCap) < 750) csum = Math.round(csum * 0.25);
+                    if (csum > bestCleave) bestCleave = csum;
+                    if (tg) break;
+                    nr += dr; nc += dc;
+                  }
+                }
+                const cPot = Math.min(95, Math.round(bestCleave * 0.07));
+                mVal += cPot; eVal += Math.round(cPot * 0.9);
+              }
+            } else if (a === SAL || a === SAM) {
+              if (!isPieceFrozen) {
+                const stepDirs = a === SAL ? VEC.DJ : VEC.DD;
+                let bestSp = 0;
+                for (const [dr, dc] of stepDirs) {
+                  const nr = r + dr, nc = c + dc;
+                  if (p.inB(nr, nc) && p.b[nr][nc] * s <= 0) {
+                    const safeDest = !p.att(nr, nc, -s);
+                    let ssum = 0;
+                    for (const [sr, sc] of p.splashSqs(a, r, c, nr, nc)) {
+                      const sv = p.b[sr][sc];
+                      if (sv * s < 0 && !royal(Math.abs(sv))) ssum += this.val(Math.abs(sv));
+                    }
+                    const dirCap = p.b[nr][nc] ? this.val(Math.abs(p.b[nr][nc])) : 0;
+                    if (!safeDest && (ssum + dirCap) < base * 0.85) ssum = Math.round(ssum * 0.25);
+                    if (ssum > bestSp) bestSp = ssum;
+                  }
+                }
+                const sPot = Math.min(90, Math.round(bestSp * 0.08));
+                mVal += sPot; eVal += Math.round(sPot * 0.9);
+              }
+            } else if (a === SNP) {
+              if (!isPieceFrozen) {
+                let bestSnipe = 0, cnt = 0;
+                for (const [dr, dc] of VEC.OD) {
+                  for (let w = -snpW; w <= snpW; w++) {
+                    const nr = r + dr * snpD + dc * w, nc = c + dc * snpD + dr * w;
+                    if (p.inB(nr, nc) && p.b[nr][nc] * s < 0) {
+                      cnt++;
+                      const tv = this.val(Math.abs(p.b[nr][nc]));
+                      if (tv > bestSnipe) bestSnipe = tv;
+                    }
+                  }
+                }
+                const snPot = Math.min(80, Math.round(bestSnipe * 0.07)) + Math.min(3, cnt) * 8;
+                mVal += snPot; eVal += Math.round(snPot * 0.85);
+              }
+            } else if (a === SUP && p.att(r, c, s)) {
+              mVal += 16; eVal += 14;
+            } else if (a === FLR) {
+              if (!isPieceFrozen) {
+                let bestDance = 0, safeSteps = 0;
+                for (const [dr, dc] of VEC.KJ) {
+                  const nr = r + dr, nc = c + dc;
+                  if (p.inB(nr, nc) && p.b[nr][nc] * s <= 0 && !p.att(nr, nc, -s)) safeSteps++;
+                }
+                for (let dir = 0; dir < 8; dir++) {
+                  const f1r = r + FLR_LOOPS[dir][0].f[0], f1c = c + FLR_LOOPS[dir][0].f[1];
+                  if (!p.inB(f1r, f1c)) continue;
+                  const tv = p.b[f1r][f1c];
+                  if (tv * s < 0 && !royal(Math.abs(tv))) {
+                    const pl = p.flrDancePlan(r, c, s, dir);
+                    if (!pl) continue;
+                    let dsum = pl.shieldPops.length ? 300 : 0;
+                    for (const [, , kv] of pl.kills) dsum += this.effVal(p, Math.abs(kv), -s);
+                    const safeEnd = !p.att(pl.endR, pl.endC, -s);
+                    if (!safeEnd && dsum < base * 0.85) dsum = Math.round(dsum * 0.25);
+                    if (pl.returned && safeEnd) dsum += 90;
+                    if (dsum > bestDance) bestDance = dsum;
+                  }
+                }
+                const dPot = Math.min(125, Math.round(bestDance * 0.08));
+                mVal += dPot; eVal += Math.round(dPot * 0.9);
+                if (safeSteps <= 1 && bestDance === 0) { mVal -= 28; eVal -= 24; }
+              }
+            } else if (a === IDR) {
+              if (!isPieceFrozen) {
+                const nextM = p.idrMode[r][c] ^ 1;
+                const rVal = this.idrRVal, cVal = this.idrCVal, d1Val = this.idrD1Val, d2Val = this.idrD2Val;
+                if (nextM === 1) { rVal.fill(0); cVal.fill(0); }
+                else { d1Val.fill(0); d2Val.fill(0); }
+                for (let er = 0; er < n; er++) {
+                  const erow = p.b[er];
+                  for (let ec = 0; ec < n; ec++) {
+                    const ev = erow[ec];
+                    if (ev * s < 0 && !royal(Math.abs(ev)) && !p.frozen(er, ec)) {
+                      const tv = Math.min(1300, this.effVal(p, Math.abs(ev), -s));
+                      if (nextM === 1) { rVal[er] += tv; cVal[ec] += tv; }
+                      else { d1Val[er - ec + n] += tv; d2Val[er + ec] += tv; }
+                    }
+                  }
+                }
+                let mob = 0, bestFrz = 0;
+                const evalDest = (nr, nc) => {
+                  mob++;
+                  let fsum = nextM === 1 ? (rVal[nr] + cVal[nc]) : (d1Val[nr - nc + n] + d2Val[nr + nc]);
+                  const occ = p.b[nr][nc];
+                  if (occ * s < 0 && !royal(Math.abs(occ)) && !p.frozen(nr, nc)) {
+                    fsum -= 2 * Math.min(1300, this.effVal(p, Math.abs(occ), -s));
+                  }
+                  if (fsum > bestFrz) bestFrz = fsum;
+                };
+                for (const [dr, dc] of VEC.IDR_J) {
+                  const nr = r + dr, nc = c + dc;
+                  if (p.inB(nr, nc) && p.b[nr][nc] * s <= 0) evalDest(nr, nc);
+                }
+                const idrMob = Math.min(24, mob) * 2;
+                const frzPot = Math.min(135, Math.round(bestFrz * 0.08));
+                mVal += idrMob + frzPot;
+                eVal += idrMob + Math.round(frzPot * 0.9);
+              }
+            } else if (a === HYD) {
+              if (!isPieceFrozen) {
+                let safeLeaps = 0;
+                for (const [dr, dc] of VEC.HYD_J) {
+                  const nr = r + dr, nc = c + dc;
+                  if (p.inB(nr, nc) && p.b[nr][nc] === E && !p.att(nr, nc, -s)) safeLeaps++;
+                }
+                const hydMob = Math.min(14, safeLeaps) * 3;
+                mVal += hydMob; eVal += hydMob;
+                if (safeLeaps <= 2) { mVal -= 150; eVal -= 160; }
+                else if (safeLeaps <= 4) { mVal -= 50; eVal -= 55; }
+
+                let bestBeamPts = 0, uniqueTargets = 0;
+                const stamp = (++this.hydStamp) & 255;
+                if (stamp === 0) { this.hydSeen.fill(0); this.hydStamp = 1; }
+                const stVal = this.hydStamp;
+                for (let hb = 0; hb < 12; hb++) {
+                  let beamPts = 0;
+                  for (const [sr, sc] of p.hydSpraySqs(r, c, hb)) {
+                    const tg = p.b[sr][sc];
+                    if (tg * s < 0 && !royal(Math.abs(tg)) && p.dec[sr][sc] === 0) {
+                      const ta = Math.abs(tg);
+                      beamPts += (ta === BN && p.bnSide(-s).a > 0) ? 350 : this.val(ta);
+                      const k = sr * n + sc;
+                      if (this.hydSeen[k] !== stVal) { this.hydSeen[k] = stVal; uniqueTargets++; }
+                    }
+                  }
+                  if (beamPts > bestBeamPts) bestBeamPts = beamPts;
+                }
+                const sprayPot = Math.min(110, Math.round(bestBeamPts * 0.06)) + Math.min(4, uniqueTargets) * 5;
+                mVal += sprayPot; eVal += Math.round(sprayPot * 0.85);
+              }
+              if (p.att(r, c, s)) { mVal += 20; eVal += 16; }
+              if (oppK && Math.abs(r - oppK[0]) <= 1 && Math.abs(c - oppK[1]) <= 1 && !p.att(r, c, s)) { mVal -= 42; eVal -= 45; }
+            } else if (a === MCH) {
+              if (!isPieceFrozen) {
+                const mcInfo = this.mcPotionEv(p, r, c, s);
+                if (mcInfo.cnt > 0) {
+                  const mcPot = Math.min(180, Math.round(mcInfo.ev * (p.t === s ? 0.16 : 0.10)));
+                  mVal += mcPot; eVal += Math.round(mcPot * 0.9);
+                }
+              }
+            }
+          }
+
+          // Decay, Freeze, and Unified Hanging-Piece / Fork Threat Tracking
+          if (dv > 0 && !royal(a)) {
+            if (a === BN && p.bnSide(s).a > 0) {
+              const shieldPen = dv === 1 ? (p.t === -s ? 460 : 380) : 300;
+              mVal -= shieldPen; eVal -= shieldPen;
+            } else {
+              const lossRatio = dv === 1
+                ? (p.t === -s ? 0.98 : 0.88)
+                : (isPieceFrozen ? 0.92 : 0.78);
+              const decPen = Math.round(base * lossRatio);
+              mVal -= decPen; eVal -= decPen;
+            }
+          } else if (isPieceFrozen) {
+            const fv = p.frz[r][c];
+            // Timed Freeze (3t Ice Dragon, 5t Douma Lotus, 8t Mad Chemist Ice) cannot be broken by capturing caster -> scales honestly up to 8t
+            const frzDurBoost = fv > 0 ? Math.min(Math.round(base * 0.50), Math.round(base * 0.055 * fv)) : 0;
+            const underFire = p.att(r, c, -s);
+            if (underFire) {
+              const attInfo = this._scanAttackers(p, r, c, -s, null, s === 1 ? this.bPinArr : this.wPinArr, null, 0, s === 1 ? bk : wk, -1, -1, -1, -1, true, false);
+              const defInfo = this._scanAttackers(p, r, c, s, null, s === 1 ? this.wPinArr : this.bPinArr, null, 0, s === 1 ? wk : bk, -1, -1, -1, -1, true, true);
+              const minAtt = attInfo ? ((attInfo.type === BN && p.bnSide(-s).a > 0) ? (p.bnSide(-s).s > 0 ? 800 : 250) : attInfo.val) : base;
+              const realLoss = !defInfo ? base : Math.max(0, base - minAtt);
+              if (realLoss > 0) addThreat(s, realLoss);
+              // v47 Fix (T11): A frozen & attacked piece cannot retreat -> scale penalty honestly without 360cp hard cap!
+              const trappedPen = Math.min(base, (p.t === s)
+                ? (Math.round(realLoss * 0.78) + 24 + frzDurBoost)
+                : (Math.round(realLoss * 0.52) + 20 + Math.round(frzDurBoost * 0.7)));
+              mVal -= trappedPen; eVal -= trappedPen;
+            } else {
+              const pen = Math.min(Math.round(base * 0.72), Math.min(520, Math.round(base * 0.24) + 20) + frzDurBoost);
+              mVal -= pen; eVal -= pen;
+            }
+          } else if (!royal(a)) {
+            const isShieldedBn = (a === BN && p.bnSide(s).a > 0);
+            if (isShieldedBn) {
+              if (p.att(r, c, -s)) {
+                this.seeUsed.fill(0);
+                const pinA = s === 1 ? this.bPinArr : this.wPinArr;
+                const kPos = s === 1 ? bk : wk;
+                const att1 = this._scanAttackers(p, r, c, -s, this.seeUsed, pinA, null, 0, kPos, -1, -1, -1, -1, true, false);
+                let att2 = null;
+                if (att1) {
+                  this.seeUsed[att1.sq] = 1;
+                  att2 = this._scanAttackers(p, r, c, -s, this.seeUsed, pinA, null, 0, kPos, -1, -1, -1, -1, true, false);
+                }
+                addThreat(s, att2 ? 420 : (p.bnSide(s).s > 0 ? 180 : 110));
+              }
+            } else {
+              let sqThreat = 0;
+              if (p.att(r, c, -s)) {
+                const attInfo = this._scanAttackers(p, r, c, -s, null, s === 1 ? this.bPinArr : this.wPinArr, null, 0, s === 1 ? bk : wk, -1, -1, -1, -1, true, false);
+                if (attInfo) {
+                  const defInfo = this._scanAttackers(p, r, c, s, null, s === 1 ? this.wPinArr : this.bPinArr, null, 0, s === 1 ? wk : bk, -1, -1, -1, -1, true, true);
+                  const minAtt = (attInfo.type === BN && p.bnSide(-s).a > 0) ? (p.bnSide(-s).s > 0 ? 800 : 250) : attInfo.val;
+                  if (!defInfo) {
+                    sqThreat = base;
+                  } else if (minAtt < base) {
+                    sqThreat = base - minAtt;
+                  }
+                }
+              }
+              if (hasAreaP) {
+                const areaLvl = s === 1 ? this.bAreaThreat[sq] : this.wAreaThreat[sq];
+                if (areaLvl > 0) {
+                  if ((areaLvl >= 3 && base >= 300) || (areaLvl === 2 && base >= 300) || (areaLvl === 1 && base >= 500)) anyRealAreaThreat = true;
+                  const ratio = areaLvl === 3 ? 0.24 : (areaLvl === 2 ? 0.16 : 0.06);
+                  const areaT = Math.round(base * ratio);
+                  if (areaT > sqThreat) sqThreat = areaT;
+                }
+              }
+              if (sqThreat > 0) addThreat(s, sqThreat);
+            }
+            // Extra back-rank invasion vulnerability penalty for pieces stuck on an invaded back rank
+            if (pr === last && ((s === 1 && wBackInvader) || (s === -1 && bBackInvader)) && a !== R && a !== Q && a !== BN && a !== UB1 && a !== DM) {
+              mVal -= 18; eVal -= 14;
+            }
+          }
+
+          mg += s * mVal;
+          eg += s * eVal;
+        }
+      }
+
+      // Calibrated Stockfish-Style Threat & Fork Evaluation:
+      // Quiescence search resolves all actual captures — static eval must NEVER credit +80% of a piece on stand-pat
+      // (which previously caused false beta-cutoffs, protected-bishop blunders, and gross Chess.com eval mismatch!).
+      this.lastHadThreat = (wMaxT >= 100 || bMaxT >= 100 || anyRealAreaThreat);
+      let wThreatPen, bThreatPen;
+      if (p.t === 1) {
+        // White to move: White can save 1 attacked piece (small tempo loss), but a 2nd attacked piece is a real fork (scaled for 27pt Commanders & Queens).
+        // Black's attacked piece will be verified by qsearch, so give only a modest initiative bonus here.
+        wThreatPen = Math.min(75, Math.round(wMaxT * 0.10)) + Math.min(520, Math.round(wSecT * 0.45));
+        bThreatPen = Math.min(85, Math.round(bMaxT * 0.14)) + Math.min(55,  Math.round(bSecT * 0.10));
+      } else {
+        wThreatPen = Math.min(85, Math.round(wMaxT * 0.14)) + Math.min(55,  Math.round(wSecT * 0.10));
+        bThreatPen = Math.min(75, Math.round(bMaxT * 0.10)) + Math.min(520, Math.round(bSecT * 0.45));
+      }
+      if (mc.safety > 0) {
+        wThreatPen = Math.round(wThreatPen * safeScale);
+        bThreatPen = Math.round(bThreatPen * safeScale);
+      }
+      mg += (bThreatPen - wThreatPen);
+      eg += (bThreatPen - wThreatPen);
+
+      // Coordinated King-Zone Attack Danger + O(8) Boxed-King / Back-Rank No-Luft Safety Flags (prevents RFP/NMP mate blindness!)
+      const checkKingBoxed = (kp, side, oppHeavy) => {
+        if (!kp || !oppHeavy) return [false, false];
+        const [kr, kc] = kp, homeR = side === 1 ? last : 0, r2 = side === 1 ? last - 1 : 1;
+        let freeAdj = 0, r2Free = 0;
+        for (const [dr, dc] of VEC.KJ) {
+          const nr = kr + dr, nc = kc + dc;
+          if (p.inB(nr, nc) && p.b[nr][nc] * side <= 0 && !p.att(nr, nc, -side)) {
+            freeAdj++;
+            if (nr === r2) r2Free++;
+          }
+        }
+        return [freeAdj <= 1, kr === homeR && r2Free === 0];
+      };
+      const [wBoxed, wNoLuft] = checkKingBoxed(wk, 1, bHasHeavy);
+      const [bBoxed, bNoLuft] = checkKingBoxed(bk, -1, wHasHeavy);
+      this.lastKingDangerW = (wKingAtkCnt >= 2 && wKingAtkWt >= 7) || wBoxed || (wKingAtkCnt >= 1 && wKingAtkWt >= 5 && wNoLuft);
+      this.lastKingDangerB = (bKingAtkCnt >= 2 && bKingAtkWt >= 7) || bBoxed || (bKingAtkCnt >= 1 && bKingAtkWt >= 5 && bNoLuft);
+      this.lastBackRankW = wNoLuft;
+      this.lastBackRankB = bNoLuft;
+      if (wKingAtkCnt >= 2) mg -= Math.min(220, Math.round(wKingAtkCnt * wKingAtkWt * 3.2 * safeScale));
+      if (bKingAtkCnt >= 2) mg += Math.min(220, Math.round(bKingAtkCnt * bKingAtkWt * 3.2 * safeScale));
+
+      // Bishop pair & Pawn islands
+      if (wBishops >= 2) { mg += 36; eg += 48; }
+      if (bBishops >= 2) { mg -= 36; eg -= 48; }
+      for (let c = 0; c < n; c++) {
+        if (wPawns[c] > 1) { mg -= (wPawns[c] - 1) * 14; eg -= (wPawns[c] - 1) * 20; }
+        if (bPawns[c] > 1) { mg += (bPawns[c] - 1) * 14; eg += (bPawns[c] - 1) * 20; }
+        if (wPawns[c] > 0 && (c === 0 || !wPawns[c - 1]) && (c === last || !wPawns[c + 1])) { mg -= 12; eg -= 16; }
+        if (bPawns[c] > 0 && (c === 0 || !bPawns[c - 1]) && (c === last || !bPawns[c + 1])) { mg += 12; eg += 16; }
+      }
+
+      let score = Math.round(mg * mgW + eg * egW);
+
+      // Mop-up endgame mating drive
+      const wCanMate = wMaters > 0 || wMinors >= 2 || (wHasCK && wMinors >= 1);
+      const bCanMate = bMaters > 0 || bMinors >= 2 || (bHasCK && bMinors >= 1);
+      if (wk && bk && egW > 0.4 && Math.abs(score) >= 200) {
+        if (score > 0 && wCanMate) {
+          const bkEdge = Math.round(Math.abs(half - bk[0]) + Math.abs(half - bk[1]));
+          const kDist = Math.abs(wk[0] - bk[0]) + Math.abs(wk[1] - bk[1]);
+          score += Math.round(egW * (bkEdge * 22 + (maxDist - kDist) * 12));
+        } else if (score < 0 && bCanMate) {
+          const wkEdge = Math.round(Math.abs(half - wk[0]) + Math.abs(half - wk[1]));
+          const kDist = Math.abs(wk[0] - bk[0]) + Math.abs(wk[1] - bk[1]);
+          score -= Math.round(egW * (wkEdge * 22 + (maxDist - kDist) * 12));
+        }
+      }
+      return score + p.t * 10;
+    }
+  }
+
+  /* ==========================================================================
+     5. ALPHA-BETA, PVS, NULL-MOVE, ASPIRATION & QUIESCENCE SEARCH ENGINE (v28)
+     ========================================================================== */
+  const INF=1e9, MATE=99000, MTHR=95000;
+  const LVL={
+    1:{bd:2,md:3, ms:300,  lmr:false,maxQd:6, chkExtMax:1,w:90, ch:25},
+    2:{bd:2,md:4, ms:650,  lmr:false,maxQd:6, chkExtMax:1,w:40, ch:12},
+    3:{bd:3,md:6, ms:1300, lmr:true, maxQd:8, chkExtMax:2,w:15, ch:5},
+    4:{bd:4,md:9, ms:2400, lmr:true, maxQd:10,chkExtMax:2,w:0,  ch:0},
+    5:{bd:5,md:11,ms:4000, lmr:true, maxQd:10,chkExtMax:3,w:0,  ch:0},
+    6:{bd:6,md:13,ms:6000, lmr:true, maxQd:10,chkExtMax:3,w:0,  ch:0},
+    7:{bd:7,md:16,ms:15000,lmr:true, maxQd:12,chkExtMax:4,w:0,  ch:0},
+    8:{bd:8,md:18,ms:22000,lmr:true, maxQd:14,chkExtMax:4,w:0,  ch:0}
+  };
+  const MODES={
+    base:      {kingRing:0.00, advance:0.00, safety:0.00, mob:0.00, splash:0.00, contempt:22, jitter:0},
+    patricia:  {kingRing:0.11, advance:0.06, safety:0.03, mob:0.06, splash:0.07, contempt:35, jitter:0},
+    defensive: {kingRing:-0.03,advance:-0.03,safety:0.09, mob:0.02, splash:0.00, contempt:8,  jitter:0},
+    crazy:     {kingRing:0.06, advance:0.05, safety:-0.05,mob:0.08, splash:0.10, contempt:30, jitter:14}
+  };
+
+  const sameMove = (a, b) => a && b && a.fr === b.fr && a.fc === b.fc && a.tr === b.tr && a.tc === b.tc && (a.pr || 0) === (b.pr || 0) && !!a.bl === !!b.bl && !!a.gr === !!b.gr && !!a.poly === !!b.poly && (a.sw ?? -1) === (b.sw ?? -1) && (a.nw ?? -1) === (b.nw ?? -1) && (a.usp ?? -1) === (b.usp ?? -1) && !!a.nad === !!b.nad && !!a.nsw === !!b.nsw && (a.hb ?? -1) === (b.hb ?? -1) && !!a.dfan === !!b.dfan && !!a.dfl === !!b.dfl && !!a.dfrz === !!b.dfrz && !!a.dcl === !!b.dcl && (a.flr ?? -1) === (b.flr ?? -1);
+
+  const TT_SIZE = 1 << 18;
+  const TT_MASK = TT_SIZE - 1;
+
+  class SearchEngine {
+    constructor(){
+      this.ev = new Evaluator();
+      this.ttLo  = new Uint32Array(TT_SIZE);
+      this.ttHi  = new Uint32Array(TT_SIZE);
+      this.ttD   = new Int8Array(TT_SIZE);
+      this.ttF   = new Uint8Array(TT_SIZE);
+      this.ttV   = new Int32Array(TT_SIZE);
+      this.ttGen = new Uint8Array(TT_SIZE);
+      this.ttM   = new Array(TT_SIZE);
+      this.ttD.fill(-1);
+      this.gen   = 1;
+      this.tt    = { clear: () => this._ttClear() };
+      this.pathLo = new Uint32Array(128);
+      this.pathHi = new Uint32Array(128);
+      this.histBloom = new Uint8Array(1024);
+      this.hasHistRep = false;
+      this.sacArea = new Uint8Array(MAX_SQ);
+      this.fromThrCache = new Int8Array(MAX_SQ);
+      this.kil = Array.from({length:64},()=>[null,null]);
+      this.plyArea = Array.from({length:64},()=>new Uint8Array(MAX_SQ));
+      this.histTable = [
+        Array.from({length:MAX_SQ},()=>new Int32Array(MAX_SQ)),
+        Array.from({length:MAX_SQ},()=>new Int32Array(MAX_SQ))
+      ];
+      this.counterMoves = [
+        Array.from({length:MAX_SQ},()=>new Array(MAX_SQ).fill(null)),
+        Array.from({length:MAX_SQ},()=>new Array(MAX_SQ).fill(null))
+      ];
+      this.nodes = 0; this.abort = false; this.hard = 0; this.soft = 0;
+      this.histCnt = new Map();
+      this.rootSide = 1;
+      this.modeName = "base";
+      this.modeCfg = { ...MODES.base, contempt: 0 };
+      this.lastTtSig = "";
+      this.cancel = null;
+    }
+
+    _ttClear() {
+      this.ttD.fill(-1);
+      this.ttM.fill(null);
+      this.gen = 1;
+    }
+
+    _ttNextGen() {
+      this.gen = (this.gen + 1) & 255;
+      if (this.gen === 0) { this.ttD.fill(-1); this.gen = 1; }
+    }
+
+    _ttProbe(lo, hi) {
+      const b = lo & (TT_MASK ^ 1);
+      if (this.ttD[b] >= 0 && this.ttLo[b] === lo && this.ttHi[b] === hi) return b;
+      const b1 = b | 1;
+      if (this.ttD[b1] >= 0 && this.ttLo[b1] === lo && this.ttHi[b1] === hi) return b1;
+      return -1;
+    }
+
+    _ttStore(lo, hi, d, v, f, m) {
+      const b = lo & (TT_MASK ^ 1), b1 = b | 1;
+      let idx = -1;
+      if (this.ttD[b] >= 0 && this.ttLo[b] === lo && this.ttHi[b] === hi) {
+        if (this.ttGen[b] === this.gen && this.ttD[b] > d && f !== 0) return;
+        idx = b;
+      } else if (this.ttD[b1] >= 0 && this.ttLo[b1] === lo && this.ttHi[b1] === hi) {
+        if (this.ttGen[b1] === this.gen && this.ttD[b1] > d && f !== 0) return;
+        idx = b1;
+      } else if (this.ttD[b] < 0) {
+        idx = b;
+      } else if (this.ttD[b1] < 0) {
+        idx = b1;
+      } else {
+        const s0Old = this.ttGen[b] !== this.gen;
+        const s1Old = this.ttGen[b1] !== this.gen;
+        if (s0Old !== s1Old) idx = s0Old ? b : b1;
+        else idx = this.ttD[b] <= this.ttD[b1] ? b : b1;
+      }
+      this.ttLo[idx]  = lo;
+      this.ttHi[idx]  = hi;
+      this.ttD[idx]   = d;
+      this.ttV[idx]   = v;
+      this.ttF[idx]   = f;
+      this.ttM[idx]   = m;
+      this.ttGen[idx] = this.gen;
+    }
+
+    _syncHistBloom() {
+      this.histBloom.fill(0);
+      let hasRep = false;
+      for (const [k, cnt] of this.histCnt) {
+        if (cnt >= 2) {
+          hasRep = true;
+          const us = k.indexOf("_");
+          const lo = (us > 0 ? +k.slice(0, us) : 0) >>> 0;
+          this.histBloom[lo & 1023] = 1;
+        }
+      }
+      this.hasHistRep = hasRep;
+    }
+
+    _isTactical(p, m) {
+      const a = Math.abs(p.b[m.fr][m.fc]);
+      const isStatSweep = (a === UB1 && m.sw >= 0 && m.tr === m.fr && m.tc === m.fc);
+      const isUdSpear   = (a === UB1 && m.usp >= 0);
+      const isStatWipe  = (a === BN  && m.nw >= 0 && m.tr === m.fr && m.tc === m.fc);
+      const isBnDrop    = (a === BN  && !!m.nad);
+      const isBnSwap    = (a === BN  && !!m.nsw);
+      const isHydSpray  = (a === HYD && m.hb >= 0);
+      const isDmFreeze  = (a === DM  && !!m.dfrz);
+      const isDmClone   = (a === DM  && !!m.dcl);
+      const isCmdSpec   = (a === UB1 && (m.sw >= 0 || isUdSpear)) || (a === BN && (m.nw >= 0 || isBnDrop)) || (a === DM && (!!m.dfan || isDmFreeze || isDmClone));
+      return (!m.bl && !m.gr && !m.poly && !isStatSweep && !isUdSpear && !isStatWipe && !isBnDrop && !isBnSwap && !isHydSpray && !isDmFreeze && !isDmClone && p.b[m.tr][m.tc] !== E) || (m.flr >= 0) || m.ep || m.pr || m.gr || m.poly || isHydSpray || isCmdSpec || (a === MCH && p.mcPotionTargets(m.fr, m.fc, p.t).length > 0) || ((a === SAL || a === CDR || a === SAM || a === MIN || (a === BKG && m.bl)) && p.hasSplash(a, p.t, m.fr, m.fc, m.tr, m.tc, m.bl));
+    }
+
+    scoreM(p, m, ttm, ply, prevMove = null, checkBonus = true, pinsReady = false, oppArea = null, fromThrCache = null, oppK = null) {
+      const a = Math.abs(p.b[m.fr][m.fc]);
+      const tac = this._isTactical(p, m);
+      if (sameMove(m, ttm)) {
+        if (tac && m._see === undefined) { m._see = this.ev.see(p, m, pinsReady); m._rawSee = this.ev.lastRawSee; }
+        else if (!tac) { m._see = 0; m._rawSee = 0; }
+        m._esc = false;
+        return 1e6;
+      }
+      const isDecayingAtt = p.dec[m.fr][m.fc] > 0;
+      const gchk = checkBonus && !!m._chk;
+      if (tac) {
+        let sv;
+        if (m._see !== undefined && m._rawSee !== undefined) {
+          sv = m._see;
+        } else {
+          sv = this.ev.see(p, m, pinsReady);
+          m._see = sv;
+          m._rawSee = this.ev.lastRawSee;
+        }
+        m._esc = false;
+        if (isDecayingAtt && sv > 0) return (gchk ? 370000 : 350000) + sv * 10;
+        if (sv >= 0) return (gchk ? 330000 : 300000) + sv * 10;
+        return (gchk ? 245000 : 115000) + sv * 10;
+      }
+      m._see = 0;
+      m._rawSee = 0;
+      const n = p.n, s = p.t;
+      if (m.nsw) {
+        const swSc = m._swSc !== undefined ? m._swSc : this.ev._scoreBnSwap(p, m, s, p.findK(-s));
+        m._esc = swSc >= 220;
+        if (gchk) return 270000 + Math.max(-5000, swSc * 5);
+        if (swSc >= 220) return 214000 + Math.min(8000, swSc * 4);
+        if (swSc <= -220) return 45000 + Math.max(-30000, swSc * 10);
+        return 102000 + swSc * 10;
+      }
+      const pVal = this.ev.effVal(p, a, s);
+      const fromSq = m.fr * n + m.fc, toSq = m.tr * n + m.tc;
+      let genuinelyThreatened;
+      if (fromThrCache && fromThrCache[fromSq] >= 0) {
+        genuinelyThreatened = fromThrCache[fromSq] === 1;
+      } else {
+        genuinelyThreatened = (oppArea !== null && oppArea[fromSq] >= 2 && pVal >= 300);
+        if (!genuinelyThreatened && pVal >= 300 && p.att(m.fr, m.fc, -s)) {
+          const ai = this.ev._scanAttackers(p, m.fr, m.fc, -s, null, s === 1 ? this.ev.bPinArr : this.ev.wPinArr, null, 0, oppK || p.findK(-s), -1, -1, -1, -1, true, false);
+          if (ai) {
+            if (ai.val < pVal || !p.att(m.fr, m.fc, s)) genuinelyThreatened = true;
+          }
+        }
+        if (fromThrCache) fromThrCache[fromSq] = genuinelyThreatened ? 1 : 0;
+      }
+      m._esc = genuinelyThreatened || isDecayingAtt;
+      if (m._qchk) return 288000;
+      if (m._frzTrap) return 285000;
+      if (gchk) return 270000;
+      if (isDecayingAtt) return 260000;
+      if (m.cs) return 220000;
+      const hasSelfAura = getFreezeOffsets(a) !== null || (a === BN && p.bnSide(s).a === 0);
+      let sqUnderAtt = hasSelfAura ? p.att(m.tr, m.tc, -s, m.fr, m.fc) : p.att(m.tr, m.tc, -s);
+      let idrQuietFreezeBonus = 0;
+      if (a === IDR) {
+        const nextM = p.idrMode[m.fr][m.fc] ^ 1;
+        if (sqUnderAtt) {
+          this.ev._setFreezeMask(p, m.tr, m.tc, IDR, s, false, nextM);
+          const killer = this.ev._scanAttackers(p, m.tr, m.tc, -s, null, s === 1 ? this.ev.bPinArr : this.ev.wPinArr, this.ev.seeFreeze, s, oppK || p.findK(-s), -1, -1, m.fr, m.fc, true, true);
+          sqUnderAtt = !!killer;
+        }
+        if (!sqUnderAtt) {
+          const fDirs = nextM === 1 ? VEC.OD : VEC.DD;
+          for (let di = 0; di < 4; di++) {
+            const fdr = fDirs[di][0], fdc = fDirs[di][1];
+            let sr = m.tr + fdr, sc = m.tc + fdc;
+            while (p.inB(sr, sc)) {
+              const tv = p.b[sr][sc];
+              if (tv * s < 0 && !royal(Math.abs(tv)) && !p.frozen(sr, sc)) {
+                const tvV = PIECE_VAL[Math.abs(tv)] || 0;
+                if (tvV >= 500) idrQuietFreezeBonus += tvV;
+              }
+              sr += fdr; sc += fdc;
+            }
+          }
+        }
+      } else if (sqUnderAtt && pVal >= 300) {
+        // v52 Fix: A defended square attacked only by an equal-or-higher enemy piece is SAFE for normal developing/centralizing moves!
+        const oppPinA = s === 1 ? this.ev.bPinArr : this.ev.wPinArr;
+        const lowAtt = this.ev._scanAttackers(p, m.tr, m.tc, -s, null, oppPinA, null, 0, oppK || p.findK(-s), -1, -1, m.fr, m.fc, true, false);
+        if (!lowAtt || (lowAtt.val >= pVal && p.att(m.tr, m.tc, s, m.fr, m.fc))) sqUnderAtt = false;
+      }
+      const toAttacked = pVal >= 300 && (sqUnderAtt || (oppArea !== null && (oppArea[toSq] >= 3 || (pVal >= 500 && oppArea[toSq] >= 1))));
+      if (idrQuietFreezeBonus > 0 && !toAttacked) return 240000 + Math.min(25000, idrQuietFreezeBonus * 10);
+      if (genuinelyThreatened && !toAttacked) return 215000 + pVal;
+      const k0 = this.kil[ply]?.[0]; if (sameMove(m, k0)) return 205000;
+      const k1 = this.kil[ply]?.[1]; if (sameMove(m, k1)) return 195000;
+      const sideIdx = s === 1 ? 0 : 1;
+      if (prevMove) {
+        const cm = this.counterMoves[sideIdx][prevMove.fr * n + prevMove.fc][prevMove.tr * n + prevMove.tc];
+        if (sameMove(m, cm)) return 188000;
+      }
+      const histBonus = Math.min(80000, this.histTable[sideIdx][fromSq][toSq]);
+      return (toAttacked ? 55000 : 100000) + histBonus;
+    }
+
+    _orderMoves(p, mvs, ttm, ply, prevMove = null, checkBonus = true, pinsReady = false, oppArea = null) {
+      if (!pinsReady) {
+        this.ev.fillPinned(p, 1, this.ev.wPinArr);
+        this.ev.fillPinned(p, -1, this.ev.bPinArr);
+      }
+      const ftc = this.fromThrCache;
+      ftc.fill(-1, 0, p.n * p.n);
+      const oppK = p.findK(-p.t);
+      for (let i = 0; i < mvs.length; i++) {
+        mvs[i]._ord = this.scoreM(p, mvs[i], ttm, ply, prevMove, checkBonus, true, oppArea, ftc, oppK);
+      }
+      mvs.sort((a, b) => b._ord - a._ord);
+      return mvs;
+    }
+
+    _shouldAbort() {
+      if (this.cancel && this.cancel.aborted) { this.abort = true; return true; }
+      if ((this.nodes & 255) === 0 && _now() >= this.hard) { this.abort = true; return true; }
+      return false;
+    }
+
+    _genTargetedFreezeTraps(p, out) {
+      const s = p.t, n = p.n;
+      // Only run if opponent has an unfrozen high-value non-royal piece (>= 500)
+      let hasHighEnemy = false;
+      for (let r = 0; r < n && !hasHighEnemy; r++) {
+        for (let c = 0; c < n; c++) {
+          const v = p.b[r][c];
+          if (v * s < 0 && !royal(Math.abs(v)) && (PIECE_VAL[Math.abs(v)] || 0) >= 500 && !p.frozen(r, c)) {
+            hasHighEnemy = true; break;
+          }
+        }
+      }
+      if (!hasHighEnemy) return;
+      const tryDest = (fr, fc, tr, tc, a, offs) => {
+        if (!p.inB(tr, tc) || p.b[tr][tc] !== E) return;
+        let hitsHigh = false;
+        for (const [dr, dc] of offs) {
+          const nr = tr + dr, nc = tc + dc;
+          if (p.inB(nr, nc)) {
+            const tv = p.b[nr][nc];
+            if (tv * s < 0 && !royal(Math.abs(tv)) && !p.frozen(nr, nc) && (PIECE_VAL[Math.abs(tv)] || 0) >= 500) {
+              hitsHigh = true; break;
+            }
+          }
+        }
+        if (!hitsHigh) return;
+        // v47 Fix (T8 & R6): Check p.att ignoring departing aura piece (fr, fc) so thawed attackers are NEVER missed!
+        if (p.att(tr, tc, -s, fr, fc)) {
+          this.ev._setFreezeMask(p, tr, tc, a, s);
+          const oppPinA = s === 1 ? this.ev.bPinArr : this.ev.wPinArr;
+          const oppKPos = p.findK(-s);
+          const killer = this.ev._scanAttackers(p, tr, tc, -s, null, oppPinA, this.ev.seeFreeze, s, oppKPos, -1, -1, fr, fc, true, true);
+          if (killer) return;
+        }
+        out.push({ fr, fc, tr, tc, _frzTrap: true });
+      };
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          const v = p.b[r][c];
+          if (v * s <= 0 || p.frozen(r, c)) continue;
+          const a = Math.abs(v);
+          let offs = getFreezeOffsets(a);
+          if (!offs && a === BN && p.bnSide(s).a === 0) offs = BN_APPLES;
+          if (!offs) continue;
+          if (a === FF) { for (const [dr, dc] of VEC.KJ) tryDest(r, c, r + dr, c + dc, a, offs); }
+          else if (a === CDR) { for (const [dr, dc] of VEC.R2) tryDest(r, c, r + dr, c + dc, a, offs); }
+          else if (a === CKG) {
+            for (const [dr, dc] of VEC.KJ) tryDest(r, c, r + dr, c + dc, a, offs);
+            for (const [dr, dc] of VEC.NJ) tryDest(r, c, r + dr, c + dc, a, offs);
+          } else if (a === DEK) {
+            for (const [dr, dc] of VEC.OD) {
+              for (let d = 1; d <= 2; d++) {
+                const nr = r + dr * d, nc = c + dc * d;
+                if (!p.inB(nr, nc) || p.b[nr][nc] !== E) break;
+                tryDest(r, c, nr, nc, a, offs);
+              }
+            }
+          } else if (a === CHR) {
+            for (const [dr, dc] of VEC.DD) {
+              let nr = r + dr, nc = c + dc;
+              while (p.inB(nr, nc) && p.b[nr][nc] === E) {
+                tryDest(r, c, nr, nc, a, offs);
+                nr += dr; nc += dc;
+              }
+            }
+          } else if (a === BN) {
+            for (const [dr, dc] of VEC.OD) {
+              let nr = r + dr, nc = c + dc;
+              while (p.inB(nr, nc) && p.b[nr][nc] === E) {
+                tryDest(r, c, nr, nc, a, offs);
+                nr += dr; nc += dc;
+              }
+            }
+          }
+        }
+      }
+      if (p.pmask & (1 << IDR)) {
+        const oppPinA = s === 1 ? this.ev.bPinArr : this.ev.wPinArr;
+        const oppKPos = p.findK(-s);
+        for (let r = 0; r < n; r++) {
+          for (let c = 0; c < n; c++) {
+            if (p.b[r][c] !== s * IDR || p.frozen(r, c)) continue;
+            const nextM = p.idrMode[r][c] ^ 1;
+            const dirs = nextM === 1 ? VEC.OD : VEC.DD;
+            const cands = [];
+            const tryIdrQuiet = (nr, nc) => {
+              let fScore = 0, hitsHigh = false;
+              for (const [fdr, fdc] of dirs) {
+                let fr2 = nr + fdr, fc2 = nc + fdc;
+                while (p.inB(fr2, fc2)) {
+                  const tv = p.b[fr2][fc2];
+                  if (tv * s < 0 && !royal(Math.abs(tv)) && !p.frozen(fr2, fc2)) {
+                    const tvVal = PIECE_VAL[Math.abs(tv)] || 0;
+                    if (tvVal >= 500) { hitsHigh = true; fScore += tvVal; }
+                  }
+                  fr2 += fdr; fc2 += fdc;
+                }
+              }
+              if (!hitsHigh) return;
+              if (p.att(nr, nc, -s)) {
+                this.ev._setFreezeMask(p, nr, nc, IDR, s, false, nextM);
+                const killer = this.ev._scanAttackers(p, nr, nc, -s, null, oppPinA, this.ev.seeFreeze, s, oppKPos, -1, -1, r, c, true, true);
+                if (killer) return;
+              }
+              cands.push({ fr: r, fc: c, tr: nr, tc: nc, _frzTrap: true, _fScore: fScore });
+            };
+            for (const [dr, dc] of VEC.IDR_J) {
+              const nr = r + dr, nc = c + dc;
+              if (p.inB(nr, nc) && p.b[nr][nc] === E) tryIdrQuiet(nr, nc);
+            }
+            if (cands.length > 3) {
+              cands.sort((a, b) => b._fScore - a._fScore);
+              cands.length = 3;
+            }
+            for (const cm of cands) out.push(cm);
+          }
+        }
+      }
+    }
+
+    // Fast interior check-candidate detector so ply>=1 never silently drops checking Commander combos or Clones
+    _isCheckCand(p, m, oppK) {
+      if (m._chk) return true;
+      if (!oppK) return false;
+      const [kr, kc] = oppK;
+      const dr = Math.abs(m.tr - kr), dc = Math.abs(m.tc - kc);
+      const clearsRayToK = (r, c) => p.inB(r, c) && p.b[r][c] !== E && (r === kr || c === kc || Math.abs(r - kr) === Math.abs(c - kc));
+      if (m.sw >= 0) {
+        if (m.tr !== m.fr || m.tc !== m.fc) {
+          if (dr === 0 || dc === 0 || dr === dc || dr * dc === 2) return true;
+        }
+        for (const [sr, sc] of p.ubSweepSqs(m.tr, m.tc, m.sw)) if (clearsRayToK(sr, sc)) return true;
+        return false;
+      }
+      if (m.nw >= 0) {
+        // Direct Rook check OR clearing any blocker on a King ray along the Wipeout line
+        if (dr === 0 || dc === 0) {
+          const d = BN_DIRS[m.nw];
+          if (m.tr !== m.fr || m.tc !== m.fc) return true;
+          if (d && Math.sign(kr - m.tr) === d.dr && Math.sign(kc - m.tc) === d.dc) return true;
+        }
+        for (const [sr, sc] of p.bnWipeoutSqs(m.tr, m.tc, m.nw)) if (clearsRayToK(sr, sc)) return true;
+        return false;
+      }
+      if (m.nad) {
+        for (const [sr, sc] of p.bnAppleDropSqs(m.tr, m.tc)) if (clearsRayToK(sr, sc)) return true;
+        return false;
+      }
+      if (m.usp >= 0) {
+        for (const [sr, sc] of p.udSpearSqs(m.fr, m.fc, m.usp)) if (clearsRayToK(sr, sc)) return true;
+        return false;
+      }
+      if (m.bl) {
+        for (const [sr, sc] of p.splashSqs(BKG, m.fr, m.fc, m.tr, m.tc, 1)) if (clearsRayToK(sr, sc)) return true;
+        return false;
+      }
+      if (m.flr >= 0) {
+        const pl = p.flrDancePlan(m.fr, m.fc, p.t, m.flr);
+        if (pl) {
+          if (Math.max(Math.abs(pl.endR - kr), Math.abs(pl.endC - kc)) <= 1) return true;
+          for (const [sr, sc] of pl.kills) if (clearsRayToK(sr, sc)) return true;
+        }
+        return false;
+      }
+      if (m.dfan) {
+        return dr === 0 || dc === 0 || dr === dc;
+      }
+      if (m.dcl) {
+        return (dr === 0 || dc === 0 || dr === dc) && Math.max(dr, dc) <= 3;
+      }
+      if (m.nsw) {
+        // Direct Rook check by Newton at (m.tr, m.tc) OR swapped ally aligning with oppK from (m.fr, m.fc)
+        if (dr === 0 || dc === 0) return true;
+        const frDr = Math.abs(m.fr - kr), frDc = Math.abs(m.fc - kc);
+        return frDr === 0 || frDc === 0 || frDr === frDc || frDr * frDc === 2;
+      }
+      return false;
+    }
+
+    _scoreCloneSq(p, m, s, oppK, baseSee = null) {
+      let sc = baseSee !== null ? baseSee : this.ev.see(p, m, true);
+      if (this._isCheckCand(p, m, oppK)) sc += 260;
+      // Bonus for attacking valuable enemy pieces within range-3 Queen rays from (m.tr, m.tc)
+      let bestTgt = 0;
+      for (const [dr, dc] of VEC.QD) {
+        for (let d = 1; d <= 3; d++) {
+          const nr = m.tr + dr * d, nc = m.tc + dc * d;
+          if (!p.inB(nr, nc)) break;
+          const v = p.b[nr][nc];
+          if (v) {
+            if (v * s < 0) {
+              const tv = royal(Math.abs(v)) ? 420 : (PIECE_VAL[Math.abs(v)] || 0);
+              if (tv > bestTgt) bestTgt = tv;
+            }
+            break;
+          }
+        }
+      }
+      sc += Math.min(200, Math.round(bestTgt * 0.20));
+      // Slight preference for central / forward squares & defending Douma
+      const half = (p.n - 1) / 2;
+      sc -= Math.round((Math.abs(half - m.tr) + Math.abs(half - m.tc)) * 8);
+      return sc;
+    }
+
+    _filterEffectiveMoves(p, mvs, inQsearch = false, ply = 1, qd = 0) {
+      if (!mvs.length) return mvs;
+      this.ev.fillPinned(p, 1, this.ev.wPinArr);
+      this.ev.fillPinned(p, -1, this.ev.bPinArr);
+
+      const s = p.t, oppK = p.findK(-s);
+      const filtered = mvs.filter(m => {
+        m._see = undefined;
+        m._rawSee = undefined;
+        if (m.bl) return m._chk || p.hasSplash(BKG, s, m.fr, m.fc, m.tr, m.tc, 1);
+        if (m.sw >= 0) {
+          const isStat = (m.tr === m.fr && m.tc === m.fc);
+          const hitsShieldBn = !isStat && Math.abs(p.b[m.tr][m.tc]) === BN && p.bnSide(-s).a > 0;
+          const or = hitsShieldBn ? m.fr : m.tr, oc = hitsShieldBn ? m.fc : m.tc;
+          const ignoreR = (isStat || hitsShieldBn) ? -1 : m.tr;
+          const ignoreC = (isStat || hitsShieldBn) ? -1 : m.tc;
+          if (p.hasUbSweepHit(s, or, oc, m.sw, ignoreR, ignoreC)) return true;
+          if (this._isCheckCand(p, m, oppK) && !isStat && !hitsShieldBn) return true;
+          return false;
+        }
+        if (m.nw >= 0) {
+          // v47 Fix (T7): Respect hitsShieldBn origin fallback (matching m.sw)!
+          const isStat = (m.tr === m.fr && m.tc === m.fc);
+          const hitsShieldBn = !isStat && Math.abs(p.b[m.tr][m.tc]) === BN && p.bnSide(-s).a > 0;
+          const or = hitsShieldBn ? m.fr : m.tr, oc = hitsShieldBn ? m.fc : m.tc;
+          const ignoreR = (isStat || hitsShieldBn) ? -1 : m.tr;
+          const ignoreC = (isStat || hitsShieldBn) ? -1 : m.tc;
+          if (p.hasBnEnemyWipeoutHit(s, or, oc, m.nw, ignoreR, ignoreC)) return true;
+          if (this._isCheckCand(p, m, oppK) && p.hasBnWipeoutHit(s, or, oc, m.nw, ignoreR, ignoreC)) return true;
+          return false;
+        }
+        if (m.usp >= 0) return p.hasUdSpearHit(s, m.fr, m.fc, m.usp);
+        if (m.nad) return p.hasBnAppleDropHit(s, m.tr, m.tc);
+        if (m.hb >= 0) return p.hasHydSprayHit(s, m.fr, m.fc, m.hb);
+        if (m.dfan) return p.hasDmFanHit(s, m.fr, m.fc, m.tr, m.tc);
+        if (m.dfrz) return p.hasDmFreezeHit(s, m.fr, m.fc);
+        return true;
+      });
+      if (!filtered.length) return inQsearch ? [] : mvs;
+
+      // v47 Fix (Group 2): In main ab() search, NEVER delete legal Commander tactics/drops/swaps/fans by negative SEE!
+      // Only zero-effect duplicate rays/hooks above are stripped; scoreM() orders them cleanly.
+      if (!inQsearch) return filtered;
+
+      // In qsearch, filter Commander specials strictly by pure rawGain (never _casterHangPenalty!) and preserve discovered checks!
+      const kept = [];
+      const minRawQ = qd >= 3 ? 180 : 1;
+      for (const m of filtered) {
+        if (m.sw >= 0 || m.usp >= 0 || m.nw >= 0 || m.nad || m.dfan || m.dfrz) {
+          const sv = this.ev.see(p, m, true);
+          const rg = this.ev.lastRawSee;
+          m._see = sv;
+          m._rawSee = rg;
+          if (rg >= minRawQ || (qd <= 1 && this._isCheckCand(p, m, oppK))) {
+            kept.push(m);
+          }
+        } else {
+          kept.push(m);
+        }
+      }
+      return kept;
+    }
+
+    _mcMultiEv(p, m) {
+      if (m.mcr !== undefined) return 0;
+      const v = p.b[m.fr][m.fc];
+      if (Math.abs(v) !== MCH) return 0;
+      const s = v > 0 ? 1 : -1;
+      const info = this.ev.mcPotionEv(p, m.fr, m.fc, s);
+      // Single-target MCH moves are executed deterministically inside Pos.make(); multi-target (>=2) uses exact expected value here
+      return info.cnt >= 2 ? info.ev : 0;
+    }
+
+    _quietNormalThreat(p, m, a, s, oppK) {
+      if (oppK && Math.max(Math.abs(m.tr - oppK[0]), Math.abs(m.tc - oppK[1])) <= 1) return true;
+      if (a === P) {
+        const nr = m.tr - s;
+        for (const dc of [-1, 1]) {
+          const nc = m.tc + dc;
+          if (p.inB(nr, nc)) {
+            const tv = p.b[nr][nc];
+            if (tv * s < 0 && !royal(Math.abs(tv)) && (PIECE_VAL[Math.abs(tv)] || 0) >= 300) return true;
+          }
+        }
+        return false;
+      }
+      if (a === N || a === CHC || a === ARB || a === AMZ) {
+        let hiHits = 0;
+        for (const [dr, dc] of VEC.NJ) {
+          const nr = m.tr + dr, nc = m.tc + dc;
+          if (p.inB(nr, nc)) {
+            const tv = p.b[nr][nc];
+            if (tv * s < 0 && ((PIECE_VAL[Math.abs(tv)] || 0) >= 500 || royal(Math.abs(tv)))) {
+              if (++hiHits >= 2 || (PIECE_VAL[Math.abs(tv)] || 0) >= 900) return true;
+            }
+          }
+        }
+      }
+      if (a === B || a === ARB) {
+        for (const [dr, dc] of VEC.DD) {
+          let nr = m.tr + dr, nc = m.tc + dc;
+          while (p.inB(nr, nc)) {
+            const tv = p.b[nr][nc];
+            if (tv) {
+              if (tv * s < 0 && !royal(Math.abs(tv)) && (PIECE_VAL[Math.abs(tv)] || 0) >= 500) return true;
+              break;
+            }
+            nr += dr; nc += dc;
+          }
+        }
+      }
+      return false;
+    }
+
+    _genQuietChecks(p, out) {
+      const s = p.t, n = p.n, oppK = p.findK(-s);
+      if (!oppK) return;
+      const [kr, kc] = oppK;
+      const added = new Set();
+      let cnt = 0;
+      const pushQC = (fr, fc, tr, tc) => {
+        if (cnt >= 6) return;
+        const key = (fr << 12) | (fc << 8) | (tr << 4) | tc;
+        if (added.has(key)) return;
+        // Require destination to be safe or defended so qsearch stays sharp and avoids senseless check-dumps
+        if (p.att(tr, tc, -s) && !p.att(tr, tc, s, fr, fc)) return;
+        added.add(key);
+        out.push({ fr, fc, tr, tc, _qchk: true });
+        cnt++;
+      };
+      const rayClear = (r1, c1, r2, c2) => {
+        const dr = Math.sign(r2 - r1), dc = Math.sign(c2 - c1);
+        let r = r1 + dr, c = c1 + dc;
+        while (r !== r2 || c !== c2) {
+          if (p.b[r][c] !== E) return false;
+          r += dr; c += dc;
+        }
+        return true;
+      };
+      for (let r = 0; r < n && cnt < 6; r++) {
+        for (let c = 0; c < n && cnt < 6; c++) {
+          const v = p.b[r][c];
+          if (v * s <= 0 || p.frozen(r, c)) continue;
+          const a = Math.abs(v);
+          if (a === N || a === CHC || a === ARB || a === AMZ || a === UB1 || a === SPD || a === SUP) {
+            for (const [dr, dc] of VEC.NJ) {
+              const nr = r + dr, nc = c + dc;
+              if (!p.inB(nr, nc) || p.b[nr][nc] !== E) continue;
+              if (Math.abs(nr - kr) * Math.abs(nc - kc) === 2) pushQC(r, c, nr, nc);
+            }
+          }
+          if (a === R || a === Q || a === CHC || a === AMZ || a === MCH || a === MIN || a === BN || a === DM || a === UB1) {
+            for (const [dr, dc] of VEC.OD) {
+              let nr = r + dr, nc = c + dc;
+              while (p.inB(nr, nc) && p.b[nr][nc] === E) {
+                if ((nr === kr || nc === kc) && rayClear(nr, nc, kr, kc)) { pushQC(r, c, nr, nc); break; }
+                if ((a === Q || a === AMZ || a === MCH || a === DM || a === UB1) && Math.abs(nr - kr) === Math.abs(nc - kc) && rayClear(nr, nc, kr, kc)) { pushQC(r, c, nr, nc); break; }
+                nr += dr; nc += dc;
+              }
+            }
+          }
+          if (a === B || a === Q || a === ARB || a === AMZ || a === MCH || a === SPD || a === CHR || a === DM || a === UB1) {
+            for (const [dr, dc] of VEC.DD) {
+              let nr = r + dr, nc = c + dc;
+              while (p.inB(nr, nc) && p.b[nr][nc] === E) {
+                if (Math.abs(nr - kr) === Math.abs(nc - kc) && rayClear(nr, nc, kr, kc)) { pushQC(r, c, nr, nc); break; }
+                if ((a === Q || a === AMZ || a === MCH || a === DM || a === UB1) && (nr === kr || nc === kc) && rayClear(nr, nc, kr, kc)) { pushQC(r, c, nr, nc); break; }
+                nr += dr; nc += dc;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    qsearch(p, al, be, ply, qd, cfg) {
+      this.nodes++;
+      if (this._shouldAbort()) return 0;
+      const s = p.t, chk = p.inChk(s), maxQd = cfg.maxQd || 10;
+      let sp = -INF;
+      if (!chk) {
+        sp = s * this.ev.eval(p, this.modeCfg);
+        if (sp >= be) return sp;
+        if (sp > al) al = sp;
+        if (qd >= maxQd || ply >= 58) return sp;
+      } else if (ply >= 58) {
+        return s * this.ev.eval(p, this.modeCfg);
+      }
+
+      let mvs = p.pseudo(!chk);
+      if (!chk && qd <= 1 && (p.pmask & (M_FRZ_BASE | (1 << BN) | (1 << IDR)))) {
+        this.ev.fillPinned(p, 1, this.ev.wPinArr);
+        this.ev.fillPinned(p, -1, this.ev.bPinArr);
+        this._genTargetedFreezeTraps(p, mvs);
+      }
+      if (!chk && qd === 0) {
+        this._genQuietChecks(p, mvs);
+      }
+      if (!chk) mvs = this._filterEffectiveMoves(p, mvs, true, ply, qd);
+      if (!mvs.length) return chk ? (-MATE + ply) : sp;
+      this._orderMoves(p, mvs, null, ply, null, false, !chk, null);
+
+      let best = chk ? -INF : sp;
+      let legalCnt = 0;
+      for (const m of mvs) {
+        let deferSacCheck = false;
+        const ma = Math.abs(p.b[m.fr][m.fc]);
+        if (!chk && !m.pr && !m._frzTrap && !m._qchk) {
+          // v47+v52 Fix: Gate qsearch on pure rawGain, never drop thaw-captures or shielded BN pops!
+          const rg = m._rawSee !== undefined ? m._rawSee : (m._see !== undefined ? m._see : 0);
+          const capA = Math.abs(p.b[m.tr][m.tc]);
+          const isShieldBnPop = (capA === BN && p.bnSide(-s).a > 0);
+          const isThawCap = capA !== E && (getFreezeOffsets(capA) !== null || (capA === BN && p.bnSide(-s).a === 0));
+          const isSpecialArea = (m.sw >= 0 || m.usp >= 0 || m.nw >= 0 || m.nad || m.bl || m.hb >= 0 || m.gr || m.poly || m.dfan || m.dfrz || m.flr >= 0 || ma === SAM || ma === MIN || ma === SAL || ma === CDR || ma === MCH);
+          if (isSpecialArea) {
+            if (rg < 0) {
+              if (qd <= 1) deferSacCheck = true;
+              else continue;
+            }
+          } else if (isShieldBnPop || isThawCap) {
+            // Always allow popping Newton's Apple Shield or capturing a Time-Stop aura piece that thaws allies
+          } else {
+            if (rg < 0) {
+              if (qd <= 1) deferSacCheck = true;
+              else continue;
+            } else if (!isCommander(capA) && rg < 250 && sp + rg + 300 < al) {
+              if (qd === 0) deferSacCheck = true;
+              else continue;
+            }
+          }
+        }
+        const mcEv = ma === MCH ? this._mcMultiEv(p, m) : 0;
+        const u = p.make(m, true);
+        if (p.inChk(s)) { p.unmake(u); continue; }
+        if ((deferSacCheck || m._qchk) && !p.inChk(-s)) { p.unmake(u); continue; }
+        legalCnt++;
+        let sc = -this.qsearch(p, -be + mcEv, -al + mcEv, ply + 1, qd + 1, cfg);
+        if (mcEv > 0 && Math.abs(sc) < MTHR) sc += mcEv;
+        p.unmake(u);
+        if (this.abort) return 0;
+        if (sc > best) { best = sc; if (sc > al) { al = sc; if (al >= be) break; } }
+      }
+      if (chk && legalCnt === 0) return -MATE + ply;
+      return best;
+    }
+
+    ab(p, d, al, be, ply, path, cfg, chkExt = 0, prevMove = null, nullPrev = false) {
+      this.nodes++;
+      if (this._shouldAbort()) return { val: 0, rep: false };
+      const s = p.t, n = p.n, lo = p.lo, hi = p.hi;
+      if (ply > 0) {
+        if (p.hm >= 100) return { val: 0, rep: true };
+        for (let k = ply - 2; k >= 0; k -= 2) {
+          if (this.pathLo[k] === lo && this.pathHi[k] === hi) return { val: 0, rep: true };
+        }
+        if (this.hasHistRep && this.histBloom[lo & 1023] && (this.histCnt.get(lo + "_" + hi) || 0) >= 2) {
+          return { val: 0, rep: true };
+        }
+      }
+      const chk = p.inChk(s);
+      if (d <= 0) {
+        if (chk && chkExt < (cfg.chkExtMax || 2)) { d = 1; chkExt++; }
+        else return { val: this.qsearch(p, al, be, ply, 0, cfg), rep: false };
+      }
+
+      const oal = al, isPv = (be - al) > 1;
+      const ti = this._ttProbe(lo, hi);
+      let ttm = null;
+      if (ti >= 0) {
+        ttm = this.ttM[ti];
+        if (this.ttD[ti] >= d && ply > 0 && !isPv) {
+          let v = this.ttV[ti];
+          if (v > MTHR) v -= ply; else if (v < -MTHR) v += ply;
+          const tf = this.ttF[ti];
+          if (tf === 0 || (tf === 1 && v >= be) || (tf === 2 && v <= al)) return { val: v, rep: false };
+        }
+      }
+
+      if (ply < 128) { this.pathLo[ply] = lo; this.pathHi[ply] = hi; }
+
+      // Safe Static Eval for Reverse Futility Pruning, Futility Pruning & Null-Move Pruning
+      // v47 Fix (R9 & R10): Any live Commander (including BN Apple Shield / ∞ Ring-3 Swap and DM Flash Steps) + active passive Time-Stop freezes!
+      const oppHasCmd = (p.pmask & ((1 << UB1) | (1 << BN) | (1 << 

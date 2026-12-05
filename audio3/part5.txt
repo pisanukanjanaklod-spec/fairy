@@ -1,0 +1,2959 @@
+g = !isVideo ? overlay.querySelector(".cine-hero-img") : null;
+
+    const finish = (immediate = false) => {
+      if (done) return;
+      done = true;
+      clearTimeout(mainTimer);
+      clearTimeout(exitTimer);
+      if (bossCutinSeq === seq) bossCutinSkipFn = null;
+      if (vidEl) { try { vidEl.pause(); } catch (_) {} }
+      const completeNow = () => {
+        overlay.remove();
+        if (bossCutinSeq === seq) {
+          bossCutinCleanup = null;
+          stage.classList.remove("active");
+          if (typeof onComplete === "function") onComplete();
+        }
+      };
+      if (immediate) {
+        completeNow();
+      } else {
+        overlay.classList.add("exiting");
+        exitTimer = setTimeout(completeNow, 340);
+      }
+    };
+
+    bossCutinSkipFn = () => finish(true);
+    bossCutinCleanup = () => {
+      done = true;
+      clearTimeout(mainTimer);
+      clearTimeout(exitTimer);
+      if (vidEl) { try { vidEl.pause(); } catch (_) {} }
+      overlay.remove();
+      stage.classList.remove("active");
+    };
+
+    skipBtn.onclick = e => { e.stopPropagation(); finish(true); };
+    overlay.onclick = () => {
+      if (performance.now() - openedAt > 420) finish(true);
+    };
+
+    stage.classList.add("active");
+    stage.appendChild(overlay);
+
+    if (isVideo && vidEl) {
+      vidEl.muted = true;
+      vidEl.defaultMuted = true;
+      vidEl.volume = 0;
+      vidEl.onended = () => finish(false);
+      vidEl.onerror = () => finish(true);
+      mainTimer = setTimeout(() => finish(false), durMs + 700);
+      getMediaBlobUrlAsync(spec.cacheKey, spec.b64, "video/mp4").then(url => {
+        if (done || seq !== bossCutinSeq) return;
+        vidEl.muted = true;
+        vidEl.volume = 0;
+        vidEl.src = url;
+        const pr = vidEl.play();
+        if (pr && typeof pr.catch === "function") pr.catch(() => finish(true));
+      }).catch(() => finish(true));
+    } else {
+      mainTimer = setTimeout(() => finish(false), durMs);
+      getMediaBlobUrlAsync(spec.cacheKey, spec.b64, "image/jpeg").then(url => {
+        if (done || seq !== bossCutinSeq) return;
+        if (bgImgEl) bgImgEl.src = url;
+        if (heroImg) heroImg.src = url;
+      }).catch(() => {});
+    }
+  }
+
+  function buildDoumaFreezeSpec(side, frozenHits, moveSan, posNow) {
+    const isW = side > 0;
+    const st = posNow.dmSide(side);
+    const frozenPieces = (frozenHits || []).map(([fr, fc]) => Math.abs(posNow.b[fr][fc])).filter(Boolean);
+    const totalPts = frozenPieces.reduce((acc, pid) => acc + (PIECE_VAL[pid] || 0), 0);
+    const listTxt = _summarizePieceList(frozenPieces);
+    const chips = [
+      {
+        cls: "primary",
+        text: frozenPieces.length
+          ? `❄️ ${frozenPieces.length} Frozen (5 Turns): ${listTxt}`
+          : "❄️ Frost Domain Unleashed (0 Enemies in Range)"
+      },
+      {
+        cls: "gold",
+        text: totalPts > 0
+          ? `🪷 ${(totalPts / 100).toFixed(1)} pts Locked • Ring-2 + 4 Full Diagonals`
+          : "🪷 Hollow Ring-2 + 4 Unblockable Diagonals"
+      },
+      {
+        cls: "",
+        text: `Charges Left: 🪭 Fan ${st.fan}/3 • ⚡ Flash ${st.fl}/3 • 🧊 Clone ${st.cl}/2`
+      }
+    ];
+    return {
+      bossKey: "dm",
+      mediaType: "video",
+      cacheKey: "dm_frz_mp4",
+      b64: B64_DM_FREEZE_MP4,
+      side,
+      moveSan,
+      durationMs: 3750,
+      factionLabel: isW ? "⬜ WHITE COMMANDER • DOUMA (UPPER MOON 2)" : "⬛ BLACK COMMANDER • DOUMA (UPPER MOON 2)",
+      kicker: "ULTIMATE CRYOKINESIS • 1/GAME",
+      techniqueName: isW ? "❄️ BLOOD DEMON ART: FREEZING CLOUDS" : "❄️ BLOOD DEMON ART: ABYSSAL LOTUS",
+      chips
+    };
+  }
+
+  function buildUb1SweepSpec(side, swId, directCap, killedList, moveSan, posNow) {
+    const isW = side > 0;
+    const hook = UB1_SWEEPS[swId] || { tag: "", name: "Execution Arc" };
+    const st = posNow.ubSide(side);
+    const allKilledIds = [];
+    if (directCap) allKilledIds.push(Math.abs(directCap));
+    for (const [, , tg] of (killedList || [])) if (tg) allKilledIds.push(Math.abs(tg));
+    const totalPts = allKilledIds.reduce((acc, pid) => acc + (PIECE_VAL[pid] || 0), 0);
+    const listTxt = _summarizePieceList(allKilledIds);
+    const chips = [
+      {
+        cls: "primary",
+        text: allKilledIds.length
+          ? `💀 ${allKilledIds.length} Eliminated: ${listTxt}`
+          : `⚔️ 8-Square Hook Cleave (${hook.name})`
+      },
+      {
+        cls: "gold",
+        text: totalPts > 0
+          ? `⚡ +${fmtUbPts(totalPts)} pts Material Destroyed • Hook ${hook.tag}`
+          : `⚡ Hook ${hook.tag} (${hook.name})`
+      },
+      {
+        cls: st.s > 0 ? "gold" : "",
+        text: st.s > 0
+          ? "🔥 EXECUTION SWEEP INSTANTLY RECHARGED (1/1)!"
+          : `Sweep Meter: ${fmtUbPts(st.p)} / 12 pts`
+      }
+    ];
+    return {
+      bossKey: "ub",
+      mediaType: "video",
+      cacheKey: "ub1_ult_mp4",
+      b64: B64_UB1_MP4,
+      alt: "Undyne the Undying",
+      side,
+      moveSan,
+      durationMs: 4750,
+      factionLabel: isW ? "⬜ WHITE COMMANDER • UNDYNE THE UNDYING" : "⬛ BLACK COMMANDER • UNDYNE THE UNDYING",
+      kicker: isW ? "TRUE HERO • ANCIENT SAMURAI STAND" : "UNDYING VENGEANCE • ABYSSAL RONIN STAND",
+      techniqueName: isW ? `⚔️ EXECUTION SWEEP (${hook.tag})` : `🩸 EXECUTION SWEEP (${hook.tag})`,
+      chips
+    };
+  }
+
+  function buildNewtonSpec(side, kind, nwId, directCap, killedList, moveSan, posNow) {
+    const isW = side > 0;
+    const isApple = kind === "apple";
+    const st = posNow.bnSide(side);
+    if (isApple) {
+      return {
+        bossKey: "nw",
+        mediaType: "image",
+        isAppleShatter: true,
+        cacheKey: "nw_apple_shatter_jpg",
+        b64: B64_NW_APPLE_SHATTER_JPG,
+        alt: "Newton Shattered Apple Shield",
+        side,
+        moveSan,
+        durationMs: 2650,
+        factionLabel: isW ? "⬜ WHITE COMMANDER • SAGE OF PHYSICS: NEWTON" : "⬛ BLACK COMMANDER • SAGE OF PHYSICS: NEWTON",
+        kicker: isW ? "CRYSTAL SHIELD SHATTERED • PASSIVE AWAKENING" : "EVENT HORIZON • PASSIVE AWAKENING",
+        techniqueName: isW ? "🍎 APPLE SHIELD SHATTERED!" : "🍎 SINGULARITY SHIELD SHATTERED!",
+        chips: [
+          { cls: "primary", text: "🛡️ Newton Survived Capture — Apple Shield Shattered!" },
+          { cls: "gold", text: "⏱ 4× Diagonal Time-Stop Aura Permanently Active" },
+          { cls: "gold", text: "⚡ Newtonian Wipeout Recharged to 1/1!" }
+        ]
+      };
+    }
+    const dir = BN_DIRS[nwId] || { tag: "", name: "Rook Ray" };
+    const enemyIds = [];
+    const friendIds = [];
+    if (directCap) enemyIds.push(Math.abs(directCap));
+    for (const [, , tg] of (killedList || [])) {
+      if (!tg) continue;
+      if (tg * side < 0) enemyIds.push(Math.abs(tg));
+      else friendIds.push(Math.abs(tg));
+    }
+    const enemyPts  = enemyIds.reduce((acc, pid) => acc + (PIECE_VAL[pid] || 0), 0);
+    const friendPts = friendIds.reduce((acc, pid) => acc + (PIECE_VAL[pid] || 0), 0);
+    const chips = [
+      {
+        cls: "primary",
+        text: enemyIds.length
+          ? `💀 ${enemyIds.length} Enemy Obliterated: ${_summarizePieceList(enemyIds)}`
+          : `🌌 Gravity Ray Fired (${dir.tag} ${dir.name})`
+      }
+    ];
+    if (friendIds.length) {
+      chips.push({ cls: "warn", text: `⚠️ ${friendIds.length} Friendly Caught: ${_summarizePieceList(friendIds)}` });
+    }
+    chips.push({
+      cls: "gold",
+      text: `🍎 Net Gravity Impact: ${enemyPts - friendPts >= 0 ? "+" : ""}${((enemyPts - friendPts) / 100).toFixed(1)} pts (${dir.tag} ${dir.name})`
+    });
+    chips.push({
+      cls: "",
+      text: `Status: Apple Shield ${st.a}/1 • Wipeout ${st.s}/1`
+    });
+    return {
+      bossKey: "nw",
+      mediaType: "video",
+      cacheKey: "nw_ult_mp4",
+      b64: B64_NEWTON_MP4,
+      alt: "Sage of Physics: Newton",
+      side,
+      moveSan,
+      durationMs: 4650,
+      factionLabel: isW ? "⬜ WHITE COMMANDER • SAGE OF PHYSICS: NEWTON" : "⬛ BLACK COMMANDER • SAGE OF PHYSICS: NEWTON",
+      kicker: isW ? "CELESTIAL PRISM • LAW OF UNIVERSAL GRAVITATION" : "EVENT HORIZON • SINGULARITY COLLAPSE",
+      techniqueName: `🍎 NEWTONIAN WIPEOUT (${dir.tag} ${dir.name})`,
+      chips
+    };
+  }
+
+  function syncDmCard() {
+    if (!sel || uiState !== "HUMAN_TURN") { $("dmCard").style.display = "none"; return; }
+    const [sr, sc] = sel, p = pos.b[sr][sc];
+    if (Math.abs(p) !== DM) { $("dmCard").style.display = "none"; return; }
+
+    const s = p > 0 ? 1 : -1;
+    const st = pos.dmSide(s);
+    const frzMove = leg.find(m => m.dfrz);
+    const hasCloneMoves = leg.some(m => m.dcl);
+    const hasFlashMoves = leg.some(m => m.dfl);
+    const hasFanMoves   = leg.some(m => m.dfan);
+
+    $("dmCard").style.display = "block";
+    $("dmStatTxt").textContent = `Fan ${st.fan}/3 • Flash ${st.fl}/3 • Frz ${st.frz}/1 • Clone ${st.cl}/2`;
+
+    if (dmMode === "fan"   && (!st.fan || !hasFanMoves)) dmMode = "move";
+    if (dmMode === "flash" && (!st.fl  || !hasFlashMoves)) dmMode = "move";
+    if (dmMode === "clone" && (!st.cl  || !hasCloneMoves)) dmMode = "move";
+
+    $("bDmMove").className   = dmMode === "move"  ? "pri" : "";
+    $("bDmFan").className    = dmMode === "fan"   ? "ice" : "";
+    $("bDmFlash").className  = dmMode === "flash" ? "ice" : "";
+    $("bDmClone").className  = dmMode === "clone" ? "ice" : "";
+    $("bDmFreeze").className = (st.frz > 0 && frzMove) ? "ice" : "";
+
+    $("bDmFan").textContent    = `🪭 Fan (${st.fan})`;
+    $("bDmFlash").textContent  = `⚡ Flash (${st.fl})`;
+    $("bDmFreeze").textContent = `🪷 Ice Lotus Freeze (${st.frz})`;
+    $("bDmClone").textContent  = `🧊 Clone (${st.cl})`;
+
+    $("bDmFan").disabled    = !(st.fan > 0 && hasFanMoves);
+    $("bDmFlash").disabled  = !(st.fl > 0 && hasFlashMoves);
+    $("bDmFreeze").disabled = !(st.frz > 0 && frzMove);
+    $("bDmClone").disabled  = !(st.cl > 0 && hasCloneMoves);
+
+    if (dmMode === "move") {
+      $("dmHintTxt").textContent = "Normal Queen Move (∞): click any green dot or red capture ring to move without spending charges.";
+    } else if (dmMode === "fan") {
+      $("dmHintTxt").textContent = "Fan Movement (3/game): hover any Queen destination to preview the 3-square Ice Fan sweep (enemy non-Royals).";
+    } else if (dmMode === "flash") {
+      $("dmHintTxt").textContent = "Flash Step (3/game): click any glowing cyan-white ⚡ Zebra square (±2,±3 empty only) to escape!";
+    } else if (dmMode === "clone") {
+      $("dmHintTxt").textContent = "Clone Projection (2/game): click any empty adjacent square to summon a permanent range-3 Queen Ice Clone!";
+    }
+  }
+
+  function botConfigFor(side) {
+    const m = $("modeSel").value;
+    if (m === "bvb") {
+      return side === 1
+        ? { level: +$("bot1Lvl").value, style: $("bot1Style").value }
+        : { level: +$("bot2Lvl").value, style: $("bot2Style").value };
+    }
+    return { level: +$("bot1Lvl").value, style: $("bot1Style").value };
+  }
+
+  function syncBotUI() {
+    const m = $("modeSel").value;
+    const box = $("botSlotsBox"), s1 = $("bot1Slot"), s2 = $("bot2Slot"), runBtn = $("bRun");
+    if (m === "pvp") {
+      box.style.display = "none";
+      runBtn.style.display = "none";
+    } else if (m === "bvb") {
+      box.style.display = "flex";
+      s1.style.display = "flex"; $("bot1Lbl").textContent = "White Bot:";
+      s2.style.display = "flex";
+      runBtn.style.display = "inline-block";
+    } else {
+      box.style.display = "flex";
+      s1.style.display = "flex"; $("bot1Lbl").textContent = m === "pvb" ? "Black Bot:" : "White Bot:";
+      s2.style.display = "none";
+      runBtn.style.display = "inline-block";
+    }
+    runBtn.textContent = botArmed ? "⏸ Stop Bot" : "▶ Start Bot";
+    runBtn.className = botArmed ? "ok" : "warn";
+  }
+
+  function syncPill() {
+    if (uiState === "GAME_OVER") return;
+    if (uiState === "CUTSCENE") { pill("🎬 Boss Ultimate...", "warn"); return; }
+    if (uiState === "EDITING") { pill("Editing Board", "ok"); return; }
+    if (uiState === "BOT_PAUSED") { pill("Bot Stopped", "warn"); return; }
+    if (uiState === "BOT_THINKING") {
+      const cfg = botConfigFor(pos.t);
+      const tag = cfg.style === "base" ? "Base" : cfg.style[0].toUpperCase() + cfg.style.slice(1, 4);
+      pill(`${pos.t === 1 ? "W" : "B"} [${tag}] Lv${cfg.level}...`, "warn");
+      return;
+    }
+    const chk = pos.inChk(pos.t);
+    pill(chk ? "CHECK!" : ($("modeSel").value === "pvp" ? "2P Active" : "Your Turn"), chk ? "err" : "ok");
+  }
+
+  function calcCastles(p = pos) {
+    const cs = castleSpec(p.n), wBack = p.n - 1;
+    let cas = 0;
+    if (royal(Math.abs(p.b[wBack][cs.kf])) && p.b[wBack][cs.kf] > 0) {
+      if (p.b[wBack][cs.kr] === R) cas |= 1;
+      if (p.b[wBack][cs.qr] === R) cas |= 2;
+    }
+    if (royal(Math.abs(p.b[0][cs.kf])) && p.b[0][cs.kf] < 0) {
+      if (p.b[0][cs.kr] === -R) cas |= 4;
+      if (p.b[0][cs.qr] === -R) cas |= 8;
+    }
+    return cas;
+  }
+
+  function startLoadedPosition(newPos, customCode = null, presetLabel = null) {
+    cancelSearch();
+    clearBossCutin();
+    exitReviewMode(true);
+    closeModal();
+    pos = newPos;
+    loadedShareCode = customCode;
+    gamePromoMode = $("promoSel").value;
+    setPromoMode(gamePromoMode);
+    gameStartCode = encodeBoard(pos);
+    const preOpt = $("preSel").options[$("preSel").selectedIndex];
+    gamePresetLabel = presetLabel || (customCode ? "Custom Board" : (preOpt ? preOpt.textContent : "Fairy Chess"));
+    gameMoves = [];
+    gameId = "g_" + Date.now() + "_" + Math.floor(Math.random() * 1e6);
+    gameResult = "*";
+    liveEvalCp = 0;
+    $("sizeSel").value = String(pos.n);
+    syncSizeLabels(pos.n);
+    sel = null; leg = []; lastFx = []; shakeNow = false; lastM = null; hist = []; log = []; edHover = null; touchPreviewKey = null;
+    resetUbUI();
+    eng.tt.clear(); eng.lastTtSig = ""; eng.histCnt.clear(); eng.histCnt.set(pos.key(), 1);
+    $("evalTxt").textContent = "Eval: 0.00"; $("infoTxt").textContent = "Depth: — | Nodes: —";
+    updateEvalBar(0);
+    $("shareInp").value = gameStartCode;
+    const m = $("modeSel").value;
+    botArmed = (m !== "bvb" && m !== "pvp");
+    syncBotUI();
+    advanceTurnState();
+  }
+
+  function load(k, forcedN = null) {
+    const n = forcedN || parseInt($("sizeSel").value, 10) || 8;
+    const s = PRESETS[k] || PRESETS.std, np = new Pos(n);
+    const bRow = expandBackRank(s.b, s.padB, n);
+    const wRow = expandBackRank(s.w, s.padW, n);
+    const wBack = n - 1, wPawnRow = n - 2;
+    for (let c = 0; c < n; c++) {
+      np.b[0][c] = bRow[c] ? -bRow[c] : E;
+      np.b[wBack][c] = wRow[c] || E;
+      np.b[1][c] = s.np ? E : -P;
+      np.b[wPawnRow][c] = (s.np || s.wnp) ? E : P;
+    }
+    pos = np;
+    np.cas = calcCastles(np);
+    np.rehash();
+    $("bEdit").textContent = "🛠 Edit: OFF"; $("bEdit").className = ""; $("edBox").style.display = "none";
+    startLoadedPosition(np, null);
+  }
+
+  function advanceTurnState() {
+    const l = pos.legal(false), chk = pos.inChk(pos.t);
+    const rep = (eng.histCnt.get(pos.key()) || 0) >= 3;
+
+    if (log.length > 0) {
+      const lastIdx = log.length - 1;
+      if (!l.length && chk && !log[lastIdx].endsWith("#")) { log[lastIdx] += "#"; if (gameMoves[lastIdx]) gameMoves[lastIdx].san = log[lastIdx]; }
+      else if (chk && l.length && !log[lastIdx].endsWith("+")) { log[lastIdx] += "+"; if (gameMoves[lastIdx]) gameMoves[lastIdx].san = log[lastIdx]; }
+    }
+
+    if (!l.length) {
+      uiState = "GAME_OVER";
+      resetUbUI();
+      gameResult = chk ? (pos.t === 1 ? "0-1" : "1-0") : "½-½";
+      liveEvalCp = chk ? (pos.t === 1 ? -MATE : MATE) : 0;
+      $("evalTxt").textContent = chk ? (pos.t === 1 ? "Eval: -M" : "Eval: +M") : "Eval: 0.00";
+      updateEvalBar(liveEvalCp);
+      render();
+      pill(chk ? `Checkmate! ${pos.t === 1 ? "Black" : "White"} wins` : "Stalemate — Draw", "err");
+      onGameConcluded(chk ? (pos.t === 1 ? "Checkmate (Black wins)" : "Checkmate (White wins)") : "Stalemate");
+      return;
+    }
+    if (rep || pos.hm >= 100) {
+      uiState = "GAME_OVER";
+      resetUbUI();
+      gameResult = "½-½";
+      liveEvalCp = 0;
+      updateEvalBar(0);
+      render();
+      pill(rep ? "Draw (3-Fold)" : "Draw (50-Move)", "err");
+      onGameConcluded(rep ? "Draw (3-Fold Repetition)" : "Draw (50-Move Rule)");
+      return;
+    }
+
+    if ($("modeSel").value === "pvp" || !isBotTurn(pos.t)) {
+      uiState = "HUMAN_TURN";
+      render();
+      syncPill();
+      return;
+    }
+
+    if (!botArmed) {
+      uiState = "BOT_PAUSED";
+      render();
+      syncPill();
+      return;
+    }
+
+    uiState = "BOT_THINKING";
+    render();
+    syncPill();
+    scheduleBotMove();
+  }
+
+  function scheduleBotMove() {
+    cancelSearch();
+    const token = { aborted: false };
+    activeToken = token;
+    const cfg = botConfigFor(pos.t);
+    const delay = $("modeSel").value === "bvb" ? 120 : 50;
+
+    requestAnimationFrame(() => {
+      if (token.aborted || uiState !== "BOT_THINKING") return;
+      nextMoveTimer = setTimeout(async () => {
+      if (token.aborted || uiState !== "BOT_THINKING") return;
+      const r = await eng.choose(pos, cfg.level, cfg.style, token);
+      if (token.aborted || uiState !== "BOT_THINKING") return;
+      activeToken = null;
+      if (r && r.m) {
+        liveEvalCp = r.sc;
+        $("evalTxt").textContent = "Eval: " + formatEvalShort(r.sc);
+        updateEvalBar(r.sc);
+        $("infoTxt").textContent = `Depth: ${r.d} | Nodes: ${r.n.toLocaleString()}`;
+        execMove(r.m);
+      }
+      }, delay);
+    });
+  }
+
+  function execMove(m) {
+    if (!m || (uiState !== "HUMAN_TURN" && uiState !== "BOT_THINKING")) return;
+    const n = pos.n, mv = pos.b[m.fr][m.fc], a = Math.abs(mv);
+    if (!mv || (mv > 0 ? 1 : -1) !== pos.t) return;
+    if (m.nw >= 0 && (a !== BN || pos.bnSide(pos.t).s <= 0)) return;
+    if (m.nad && (a !== BN || (pos.bnSide(pos.t).ad || 0) <= 0)) return;
+    if (m.nsw && a !== BN) return;
+    if (m.sw >= 0 && (a !== UB1 || pos.ubSide(pos.t).s <= 0)) return;
+    if (m.usp >= 0 && (a !== UB1 || (pos.ubSide(pos.t).sp || 0) <= 0)) return;
+    if (m.dfan && (a !== DM || pos.dmSide(pos.t).fan <= 0)) return;
+    if (m.dfl  && (a !== DM || pos.dmSide(pos.t).fl  <= 0)) return;
+    if (m.dfrz && (a !== DM || pos.dmSide(pos.t).frz <= 0)) return;
+    if (m.dcl  && (a !== DM || pos.dmSide(pos.t).cl  <= 0)) return;
+    uiState = "EXECUTING";
+    const isStatSweep = (a === UB1 && m.sw >= 0 && m.tr === m.fr && m.tc === m.fc);
+    const isUdSpear   = (a === UB1 && m.usp >= 0);
+    const isStatWipe  = (a === BN  && m.nw >= 0 && m.tr === m.fr && m.tc === m.fc);
+    const isBnDrop    = (a === BN  && !!m.nad);
+    const isBnSwap    = (a === BN  && !!m.nsw);
+    const isHydSpray  = (a === HYD && m.hb >= 0);
+    const isFlrDance  = (a === FLR && m.flr >= 0);
+    const cap = (!m.bl && !m.gr && !m.poly && !isStatSweep && !isUdSpear && !isStatWipe && !isBnDrop && !isBnSwap && !isHydSpray && !isFlrDance && !(a === DM && m.dfrz) && !(a === DM && m.dcl) && pos.b[m.tr][m.tc]) || m.ep;
+    const alg = (r, c) => String.fromCharCode(97 + c) + (n - r);
+    if (a === MCH && m.mcr === undefined) {
+      const tgts = pos.mcPotionTargets(m.fr, m.fc, pos.t);
+      if (tgts.length > 0) {
+        const pick = tgts[Math.floor(Math.random() * tgts.length)];
+        m = { ...m, mcr: pick[0], mcc: pick[1] };
+      }
+    }
+    const u = pos.make(m);
+
+    lastFx = []; shakeNow = false;
+    let ubSlashTriggered = false, udSpearTriggered = false;
+    let nwWipeTriggered  = false, nwDropSfxTriggered = false;
+    let dmFreezeTriggered = false, dmFanTriggered = false, dmSpawnTriggered = false, dmFlashTriggered = false;
+    const moverSideFx = mv > 0 ? 1 : -1;
+    let dmLotusFxData = null, dmFanFxData = null, dmFlashFxData = null, dmCloneFxData = null;
+    let ubSlashFxData = null, udSpearFxData = null, nwDropFxData = null, nwAppleDropFxData = null, nwSwapFxData = null, flrDanceFxData = null, idrArrowFxData = null, nwAppleFxList = [];
+    const effTrFx = u.appleBlocked ? m.fr : m.tr;
+    const effTcFx = u.appleBlocked ? m.fc : m.tc;
+    if (a === DM && m.dfrz) {
+      shakeNow = true; dmFreezeTriggered = true;
+      const frozenHits = [];
+      for (const [sr, sc] of pos.dmFreezeSqs(m.fr, m.fc)) {
+        if (pos.b[sr][sc] && pos.frz[sr][sc] === 5) frozenHits.push([sr, sc]);
+      }
+      dmLotusFxData = { r: m.fr, c: m.fc, side: moverSideFx, frozenHits };
+    } else if (a === DM && m.dfan && !u.appleBlocked) {
+      dmFanTriggered = true;
+      dmFanFxData = { fr: m.fr, fc: m.fc, tr: m.tr, tc: m.tc, side: moverSideFx, killed: u.spl.slice() };
+      if (u.spl.length) shakeNow = true;
+    } else if (a === DM && m.dcl) {
+      dmSpawnTriggered = true;
+      dmCloneFxData = { tr: m.tr, tc: m.tc, side: moverSideFx };
+    } else if (a === DM && m.dfl) {
+      dmFlashTriggered = true;
+      dmFlashFxData = { fr: m.fr, fc: m.fc, tr: m.tr, tc: m.tc, side: moverSideFx };
+    } else if (a === UB1 && m.sw >= 0) {
+      shakeNow = true; ubSlashTriggered = true;
+      ubSlashFxData = { r: effTrFx, c: effTcFx, sw: m.sw, side: moverSideFx, killed: u.spl.slice() };
+    } else if (isUdSpear) {
+      if (u.spl.length) shakeNow = true;
+      udSpearTriggered = true;
+      udSpearFxData = { r: m.fr, c: m.fc, sp: m.usp, side: moverSideFx, killed: u.spl.slice() };
+    } else if (a === BN && m.nw >= 0) {
+      shakeNow = true; nwWipeTriggered = true;
+      nwDropFxData = { r: effTrFx, c: effTcFx, nw: m.nw, side: moverSideFx, killed: u.spl.slice() };
+    } else if (isBnDrop) {
+      shakeNow = true;
+      nwDropSfxTriggered = true;
+      nwAppleDropFxData = { tr: m.tr, tc: m.tc, side: moverSideFx, killed: u.spl.slice() };
+    } else if (isBnSwap) {
+      dmFlashTriggered = true;
+      nwSwapFxData = { fr: m.fr, fc: m.fc, tr: m.tr, tc: m.tc, side: moverSideFx };
+    } else if (m.bl && a === BKG) {
+      shakeNow = true;
+      for (const [sr, sc] of pos.splashSqs(BKG, m.fr, m.fc, m.tr, m.tc, 1)) lastFx.push({ r: sr, c: sc, cls: "fx-boom", ico: "💥" });
+    } else if (isHydSpray) {
+      shakeNow = true;
+      for (const [sr, sc] of pos.hydSpraySqs(m.fr, m.fc, m.hb)) lastFx.push({ r: sr, c: sc, cls: "fx-decay", ico: "☣️" });
+    } else if (m.poly && a === WIZ) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-poly", ico: "🪄" });
+    } else if (m.gr && (a === SHG || a === WCH)) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-decay", ico: a === WCH ? "🔮" : "✊" });
+    } else if (isFlrDance && u.flrPlan) {
+      flrDanceFxData = { fr: m.fr, fc: m.fc, pl: u.flrPlan, side: moverSideFx };
+      for (const [fr2, fc2] of u.flrPlan.flowers) lastFx.push({ r: fr2, c: fc2, cls: "fx-flr", ico: "🌸" });
+      for (const [pr2, pc2] of u.flrPlan.pierces) lastFx.push({ r: pr2, c: pc2, cls: "fx-slash", ico: "⚔️" });
+      if (u.spl.length >= 2) shakeNow = true;
+    } else if (a === SAM && !u.appleBlocked) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-slash", ico: "⚔️" });
+      for (const [sr, sc] of pos.splashSqs(SAM, m.fr, m.fc, m.tr, m.tc)) lastFx.push({ r: sr, c: sc, cls: "fx-slash", ico: "⚔️" });
+      if (u.spl.length) shakeNow = true;
+    } else if (a === MIN && !u.appleBlocked) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-slash", ico: "🪓" });
+      for (const [sr, sc] of pos.splashSqs(MIN, m.fr, m.fc, m.tr, m.tc)) lastFx.push({ r: sr, c: sc, cls: "fx-slash", ico: "🪓" });
+      if (u.spl.length) shakeNow = true;
+    } else if (a === SAL && !u.appleBlocked) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-boom", ico: "🔥" });
+      for (const [sr, sc] of pos.splashSqs(SAL, m.fr, m.fc, m.tr, m.tc)) lastFx.push({ r: sr, c: sc, cls: "fx-boom", ico: "🔥" });
+      if (u.spl.length) shakeNow = true;
+    } else if (a === CDR && !u.appleBlocked) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-chrono", ico: "⏳" });
+      for (const [sr, sc] of pos.splashSqs(CDR, m.fr, m.fc, m.tr, m.tc)) lastFx.push({ r: sr, c: sc, cls: "fx-chrono", ico: "💫" });
+      if (u.spl.length) shakeNow = true;
+    } else if (a === IDR && !u.appleBlocked) {
+      const curM = pos.idrMode[m.tr][m.tc];
+      const frozenHits = [];
+      for (const [sr, sc] of pos.idrFreezeSqs(m.tr, m.tc, curM)) {
+        if (pos.b[sr][sc] && pos.frz[sr][sc] >= 3) frozenHits.push([sr, sc]);
+      }
+      idrArrowFxData = { r: m.tr, c: m.tc, mode: curM, side: moverSideFx, frozenHits };
+      if (u.frzHits > 0) shakeNow = true;
+    } else if (a === CHR) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-chrono", ico: "⏳" });
+    } else if (a === CKG) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-chrono", ico: "⏱" });
+    } else if (a === DEK) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-deku", ico: "⚡" });
+    } else if (a === FF) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-ff", ico: "❄️" });
+    } else if (a === SUP) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-sonic", ico: "💫" });
+    } else if (a === SNP && cap) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-sniper", ico: "🎯" });
+    } else if (a === SPD) {
+      lastFx.push({ r: m.tr, c: m.tc, cls: "fx-spider", ico: "🕸" });
+    }
+    if (a === MCH && u.mcHit) {
+      const [mr, mc, mMode] = u.mcHit;
+      lastFx.push({ r: mr, c: mc, cls: mMode === 0 ? "fx-boom" : "fx-ice", ico: mMode === 0 ? "💣" : "❄️" });
+      shakeNow = true;
+    }
+    for (const [dr, dc] of u.decayed) {
+      lastFx.push({ r: dr, c: dc, cls: "fx-decay", ico: "💀" });
+    }
+    for (const sideKey of ["w", "b"]) {
+      const oldA = sideKey === "w" ? u.bwa : u.bba, newA = pos.bn[sideKey].a;
+      if (oldA > 0 && newA === 0) {
+        const bnVal = (sideKey === "w" ? 1 : -1) * BN;
+        for (let br = 0; br < n; br++) {
+          for (let bc = 0; bc < n; bc++) {
+            if (pos.b[br][bc] === bnVal) {
+              const bnSide = sideKey === "w" ? 1 : -1;
+              nwAppleFxList.push({ r: br, c: bc, side: bnSide });
+            }
+          }
+        }
+      }
+    }
+
+    let nt;
+    if (isStatSweep) {
+      nt = `UD${alg(m.fr, m.fc)}🩸${UB1_SWEEPS[m.sw].tag}${u.spl.length ? `(+${u.spl.length})` : ""}`;
+    } else if (isUdSpear) {
+      nt = `UD${alg(m.fr, m.fc)}🔱${UD_SPEARS[m.usp].tag}${u.spl.length ? `(+${u.spl.length})` : ""}`;
+    } else if (isStatWipe) {
+      nt = `BN${alg(m.fr, m.fc)}🍎${BN_DIRS[m.nw].tag}${u.spl.length ? `(-${u.spl.length})` : ""}`;
+    } else if (isBnDrop) {
+      nt = `BN${alg(m.fr, m.fc)}🍏${alg(m.tr, m.tc)}${u.spl.length ? `(+${u.spl.length})` : ""}`;
+    } else if (isBnSwap) {
+      nt = `BN${alg(m.fr, m.fc)}🔄${alg(m.tr, m.tc)}`;
+    } else if (isHydSpray) {
+      nt = `HY${alg(m.fr, m.fc)}☣️${HYD_BEAMS[m.hb].tag}`;
+    } else if (a === DM && m.dfrz) {
+      nt = `DM${alg(m.fr, m.fc)}❄️${u.frzHits ? `(${u.frzHits})` : ""}`;
+    } else if (a === DM && m.dcl) {
+      nt = `DM${alg(m.fr, m.fc)}🧊+${alg(m.tr, m.tc)}`;
+    } else if (a === DM && m.dfl) {
+      nt = `DM${alg(m.fr, m.fc)}⚡${alg(m.tr, m.tc)}`;
+    } else if (m.bl) {
+      nt = `${META[a].c}${alg(m.fr, m.fc)}💥T:${alg(m.tr, m.tc)}${u.spl.length ? `(+${u.spl.length})` : ""}`;
+    } else if (m.poly) {
+      nt = `${META[a].c}${alg(m.fr, m.fc)}🪄${alg(m.tr, m.tc)}=MN`;
+    } else if (isFlrDance) {
+      const pl = u.flrPlan;
+      const endTag = pl ? (pl.returned ? "↩" : (pl.endR !== m.tr || pl.endC !== m.tc ? `→${alg(pl.endR, pl.endC)}` : "")) : "";
+      nt = `FL${alg(m.fr, m.fc)}🌸${alg(m.tr, m.tc)}${endTag}${u.spl.length ? `(+${u.spl.length})` : ""}`;
+    } else if (m.gr) {
+      nt = `${META[a].c}${alg(m.fr, m.fc)}${a === WCH ? "🔮" : "✊"}${alg(m.tr, m.tc)}`;
+    } else {
+      nt = m.cs === "K" ? "O-O" : m.cs === "Q" ? "O-O-O" : `${a === P ? "" : META[a].c}${alg(m.fr, m.fc)}${cap ? "x" : "-"}${alg(m.tr, m.tc)}`;
+      if (m.pr) nt += "=" + META[m.pr].c;
+      if (a === UB1 && m.sw >= 0) nt += `🩸${UB1_SWEEPS[m.sw].tag}${u.spl.length ? `(+${u.spl.length})` : ""}`;
+      else if (a === BN && m.nw >= 0) nt += `🍎${BN_DIRS[m.nw].tag}${u.spl.length ? `(-${u.spl.length})` : ""}`;
+      else if (a === DM && m.dfan) nt += `🪭${u.spl.length ? `(+${u.spl.length})` : ""}`;
+      else if (a === MCH && u.mcHit) nt += `${u.mcHit[2] === 0 ? "💣" : "❄️"}${alg(u.mcHit[0], u.mcHit[1])}`;
+      else if (u.spl.length) nt += `${a === SAM ? "⚔️" : (a === MIN ? "🪓" : "💥")}(+${u.spl.length})`;
+    }
+    if (u.decayed.length) nt += `💀(${u.decayed.length})`;
+
+    const smRec = serializeMove(m); smRec.san = nt; smRec.side = -pos.t; gameMoves.push(smRec);
+    hist.push(u); log.push(nt); lastM = m; sel = null; leg = [];
+    resetUbUI();
+    const hk = pos.key(); eng.histCnt.set(hk, (eng.histCnt.get(hk) || 0) + 1);
+
+    // Determine whether this move triggers a Full-Screen Boss Movie Cutscene (everything stops -> board FX after!)
+    let bossCutsceneSpec = null;
+    if (dmLotusFxData) {
+      bossCutsceneSpec = buildDoumaFreezeSpec(dmLotusFxData.side, dmLotusFxData.frozenHits, nt, pos);
+    } else if (ubSlashFxData) {
+      const directCapVal = (!isStatSweep && !u.appleBlocked && u.cap) ? u.cap : 0;
+      bossCutsceneSpec = buildUb1SweepSpec(ubSlashFxData.side, ubSlashFxData.sw, directCapVal, ubSlashFxData.killed, nt, pos);
+    } else if (nwDropFxData) {
+      const directCapVal = (!isStatWipe && !u.appleBlocked && u.cap) ? u.cap : 0;
+      bossCutsceneSpec = buildNewtonSpec(nwDropFxData.side, "wipeout", nwDropFxData.nw, directCapVal, nwDropFxData.killed, nt, pos);
+    } else if (nwAppleFxList.length > 0) {
+      bossCutsceneSpec = buildNewtonSpec(nwAppleFxList[0].side, "apple", -1, 0, [], nt, pos);
+    }
+
+    if (bossCutsceneSpec && cutscenesEnabled) {
+      // PHASE 1: Freeze the entire game & play Full-Screen Movie Cutscene FIRST!
+      cancelSearch();
+      uiState = "CUTSCENE";
+      syncPill();
+      // Accompany Douma's muted freeze video with the ice-freeze SFX at cutscene start
+      if (dmFreezeTriggered && typeof playDmFreezeSFX === "function") playDmFreezeSFX();
+
+      const savedShake = shakeNow;
+      const savedLastFx = lastFx.slice();
+      shakeNow = false;
+      lastFx = [];
+
+      playBossMovieCutscene(bossCutsceneSpec, () => {
+        // PHASE 2: Cutscene ended/skipped -> NOW update the board & unleash all board effects + impact SFX!
+        const postSeq = bossCutinSeq;
+        shakeNow = savedShake;
+        lastFx = savedLastFx;
+        $("shareInp").value = encodeBoard(pos);
+        render();
+
+        if (ubSlashTriggered && typeof playSwordSlashSFX === "function") playSwordSlashSFX();
+        if (udSpearTriggered && typeof playUdSpearSFX === "function") playUdSpearSFX();
+        if (nwWipeTriggered && typeof playBurstSFX === "function") playBurstSFX();
+        if (nwDropSfxTriggered && typeof playNwDropSFX === "function") playNwDropSFX();
+        if (dmFanTriggered && typeof playDmFanSFX === "function") playDmFanSFX();
+        if (dmSpawnTriggered && typeof playDmSpawnSFX === "function") playDmSpawnSFX();
+        if (dmFlashTriggered && typeof playDmFlashSFX === "function") playDmFlashSFX();
+
+        if (dmLotusFxData) triggerIceLotusBloom(dmLotusFxData.r, dmLotusFxData.c, n, dmLotusFxData.side, dmLotusFxData.frozenHits);
+        if (ubSlashFxData) triggerUb1SamuraiCleave(ubSlashFxData.r, ubSlashFxData.c, ubSlashFxData.sw, n, ubSlashFxData.side, ubSlashFxData.killed);
+        if (nwDropFxData)  triggerNewtonGravityDrop(nwDropFxData.r, nwDropFxData.c, nwDropFxData.nw, nwDropFxData.killed, n, nwDropFxData.side);
+        if (udSpearFxData)     triggerUdSpearLaunch(udSpearFxData.r, udSpearFxData.c, udSpearFxData.sp, n, udSpearFxData.side, udSpearFxData.killed);
+        if (nwAppleDropFxData) triggerNewtonAppleDrop(nwAppleDropFxData.tr, nwAppleDropFxData.tc, n, nwAppleDropFxData.side, nwAppleDropFxData.killed);
+        if (nwSwapFxData)      triggerNewtonSwapFx(nwSwapFxData.fr, nwSwapFxData.fc, nwSwapFxData.tr, nwSwapFxData.tc, n, nwSwapFxData.side);
+    if (flrDanceFxData)    triggerFlorentinoDanceFx(flrDanceFxData.fr, flrDanceFxData.fc, flrDanceFxData.pl, n, flrDanceFxData.side);
+    if (idrArrowFxData)    triggerIceDragonArrowFx(idrArrowFxData.r, idrArrowFxData.c, idrArrowFxData.mode, n, idrArrowFxData.side, idrArrowFxData.frozenHits);
+        for (const ap of nwAppleFxList) triggerNewtonAppleShatter(ap.r, ap.c, n, ap.side);
+
+        // PHASE 3: Let the board impact animations play cleanly before handing off to next player / bot / Game Over!
+        const holdMs = nwDropFxData ? 1320 : (ubSlashFxData ? 1150 : 1220);
+        clearTimeout(bossPostFxTimer);
+        bossPostFxTimer = setTimeout(() => {
+          bossPostFxTimer = null;
+          if (postSeq !== bossCutinSeq || uiState !== "CUTSCENE") return;
+          advanceTurnState();
+        }, holdMs);
+      });
+      return;
+    }
+
+    // Standard moves OR Boss Ultimates when Cutscenes are OFF: fire SFX + board FX immediately with zero pause!
+    if (ubSlashTriggered && typeof playSwordSlashSFX === "function") playSwordSlashSFX();
+    if (udSpearTriggered && typeof playUdSpearSFX === "function") playUdSpearSFX();
+    if (nwWipeTriggered && typeof playBurstSFX === "function") playBurstSFX();
+    if (nwDropSfxTriggered && typeof playNwDropSFX === "function") playNwDropSFX();
+    if (dmFreezeTriggered && typeof playDmFreezeSFX === "function") playDmFreezeSFX();
+    if (dmFanTriggered && typeof playDmFanSFX === "function") playDmFanSFX();
+    if (dmSpawnTriggered && typeof playDmSpawnSFX === "function") playDmSpawnSFX();
+    if (dmFlashTriggered && typeof playDmFlashSFX === "function") playDmFlashSFX();
+    if (dmLotusFxData) triggerIceLotusBloom(dmLotusFxData.r, dmLotusFxData.c, n, dmLotusFxData.side, dmLotusFxData.frozenHits);
+    if (dmFanFxData)   triggerDoumaFanFx(dmFanFxData.fr, dmFanFxData.fc, dmFanFxData.tr, dmFanFxData.tc, n, dmFanFxData.side, dmFanFxData.killed);
+    if (dmFlashFxData) triggerDoumaFlashFx(dmFlashFxData.fr, dmFlashFxData.fc, dmFlashFxData.tr, dmFlashFxData.tc, n, dmFlashFxData.side);
+    if (dmCloneFxData) triggerDoumaCloneFx(dmCloneFxData.tr, dmCloneFxData.tc, n, dmCloneFxData.side);
+    if (ubSlashFxData) triggerUb1SamuraiCleave(ubSlashFxData.r, ubSlashFxData.c, ubSlashFxData.sw, n, ubSlashFxData.side, ubSlashFxData.killed);
+    if (nwDropFxData)  triggerNewtonGravityDrop(nwDropFxData.r, nwDropFxData.c, nwDropFxData.nw, nwDropFxData.killed, n, nwDropFxData.side);
+    if (udSpearFxData)     triggerUdSpearLaunch(udSpearFxData.r, udSpearFxData.c, udSpearFxData.sp, n, udSpearFxData.side, udSpearFxData.killed);
+    if (nwAppleDropFxData) triggerNewtonAppleDrop(nwAppleDropFxData.tr, nwAppleDropFxData.tc, n, nwAppleDropFxData.side, nwAppleDropFxData.killed);
+    if (nwSwapFxData)      triggerNewtonSwapFx(nwSwapFxData.fr, nwSwapFxData.fc, nwSwapFxData.tr, nwSwapFxData.tc, n, nwSwapFxData.side);
+    if (flrDanceFxData)    triggerFlorentinoDanceFx(flrDanceFxData.fr, flrDanceFxData.fc, flrDanceFxData.pl, n, flrDanceFxData.side);
+    if (idrArrowFxData)    triggerIceDragonArrowFx(idrArrowFxData.r, idrArrowFxData.c, idrArrowFxData.mode, n, idrArrowFxData.side, idrArrowFxData.frozenHits);
+    for (const ap of nwAppleFxList) triggerNewtonAppleShatter(ap.r, ap.c, n, ap.side);
+    $("shareInp").value = encodeBoard(pos);
+    advanceTurnState();
+  }
+
+  function setHoverSplash(sqs, style = "boom", endSq = null) {
+    const bd = $("board");
+    for (const el of bd.children) {
+      const r = +el.dataset.r, c = +el.dataset.c;
+      const isEnd = !!(endSq && endSq[0] === r && endSq[1] === c);
+      const hit = sqs.some(([sr, sc]) => sr === r && sc === c);
+      el.classList.toggle("spl", hit && style === "boom");
+      el.classList.toggle("spl-slash", hit && style === "slash");
+      el.classList.toggle("spl-boss", hit && style === "boss");
+      el.classList.toggle("spl-newton", hit && style === "newton");
+      el.classList.toggle("spl-decay", hit && style === "decay");
+      el.classList.toggle("spl-ice", hit && style === "ice");
+      el.classList.toggle("spl-lotus", hit && style === "lotus");
+      el.classList.toggle("spl-spear", hit && style === "spear");
+      el.classList.toggle("spl-flr", hit && !isEnd && style === "flr");
+      el.classList.toggle("spl-flr-end", isEnd && style === "flr");
+    }
+  }
+
+  function computeAurasFor(sr, sc, a, side = 0, isEd = false) {
+    const map = new Map();
+    if (a === CDR) {
+      for (const [dr, dc] of VEC.KJ) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-chrono");
+    } else if (a === CKG) {
+      for (const [dr, dc] of VEC.DJ) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-chrono");
+    } else if (a === CHR) {
+      for (const [dr, dc] of VEC.CHR_AURA) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-chrono");
+    } else if (a === DEK) {
+      for (const [dr, dc] of VEC.DEK_AURA) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-deku");
+    } else if (a === FF) {
+      for (const [dr, dc] of VEC.FF_AURA) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-ff");
+    } else if (a === BKG) {
+      for (const [dr, dc] of VEC.OD) if (pos.inB(sr + dr * 2, sc + dc * 2)) {
+        for (const [br, bc] of pos.splashSqs(BKG, sr, sc, sr + dr * 2, sc + dc * 2, 1)) map.set(`${br},${bc}`, "aura-bakugo");
+      }
+    } else if (a === SHG || a === WCH) {
+      const offsets = a === SHG ? VEC.SHG_GRAB : VEC.NJ;
+      for (const [dr, dc] of offsets) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-curse");
+    } else if (a === WIZ) {
+      for (const [dr, dc] of VEC.WIZ_J) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-wiz");
+    } else if (a === UB1) {
+      for (const [dr, dc] of VEC.OD) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-boss");
+    } else if (a === HYD) {
+      for (const [dr, dc] of VEC.HYD_J) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-hydra");
+    } else if (a === BN) {
+      if (!isEd && nwMode === "swap") {
+        for (const [dr, dc] of VEC.R3) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-nw-ring3");
+      }
+      if (isEd || (side && pos.bnSide(side).a === 0)) {
+        for (const [dr, dc] of BN_APPLES) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, "aura-newton");
+      }
+    } else if (a === DM) {
+      if (isEd || (side && pos.dmSide(side).frz > 0)) {
+        for (const [nr, nc] of pos.dmFreezeSqs(sr, sc)) map.set(`${nr},${nc}`, "aura-douma");
+      }
+    } else if (a === FLR) {
+      for (let dir = 0; dir < 8; dir++) {
+        const nr = sr + FLR_LOOPS[dir][0].f[0], nc = sc + FLR_LOOPS[dir][0].f[1];
+        if (pos.inB(nr, nc)) map.set(`${nr},${nc}`, "aura-flr");
+      }
+    } else if (a === MCH) {
+      const isIce = !isEd && pos.mcMode[sr][sc] === 1;
+      const cls = isIce ? "aura-mch-ice" : "aura-mch-bomb";
+      for (const [dr, dc] of VEC.MCH_ZONE) if (pos.inB(sr + dr, sc + dc)) map.set(`${sr + dr},${sc + dc}`, cls);
+    }
+    return map;
+  }
+
+  function render() {
+    const isRev = !!(reviewActive && reviewViewPos);
+    const dp = isRev ? reviewViewPos : pos;
+    const bd = $("board"), n = dp.n, last = n - 1;
+    const isEditing = !isRev && uiState === "EDITING";
+
+    bd.classList.toggle("sz10", n === 10);
+    bd.classList.toggle("editing", isEditing);
+    $("editBanner").style.display = isEditing ? "block" : "none";
+    $("reviewBanner").style.display = isRev ? "block" : "none";
+    $("replayBar").classList.toggle("active", isRev);
+    $("bEndAnalyze").style.display = (!isRev && !isEditing && uiState !== "GAME_OVER" && gameMoves.length > 0) ? "inline-block" : "none";
+
+    bd.classList.remove("shake");
+    if (!isRev && shakeNow) { void bd.offsetWidth; bd.classList.add("shake"); }
+    bd.innerHTML = "";
+    const wk = dp.findK(1), bk = dp.findK(-1), wc = !isEditing && wk && dp.inChk(1), bc = !isEditing && bk && dp.inChk(-1);
+    const auraMap = (!isRev && sel)
+      ? computeAurasFor(sel[0], sel[1], Math.abs(dp.b[sel[0]][sel[1]]), dp.b[sel[0]][sel[1]] > 0 ? 1 : -1, false)
+      : (isEditing && edHover ? computeAurasFor(edHover[0], edHover[1], edType, parseInt($("edCol").value, 10), true) : new Map());
+    const selAbs = (!isRev && sel) ? Math.abs(dp.b[sel[0]][sel[1]]) : 0;
+    const viewLastM = isRev ? (!reviewShowPreMove && reviewPly > 0 && reviewGame ? reviewGame.moves[reviewPly - 1] : null) : lastM;
+    const viewEv = (isRev && reviewPly > 0 && reviewGame && reviewGame.evals) ? reviewGame.evals[reviewPly - 1] : null;
+
+    const ubTriggers = new Map();
+    if (selAbs === UB1) {
+      const [sr, sc] = sel;
+      if (ubMode === "sweep") {
+        for (const h of UB1_SWEEPS) {
+          const tr = sr + h.trig[0], tc = sc + h.trig[1];
+          const cand = leg.find(m => m.tr === sr && m.tc === sc && m.sw === h.id);
+          if (cand && pos.inB(tr, tc)) {
+            if (!ubTriggers.has(`${tr},${tc}`)) ubTriggers.set(`${tr},${tc}`, []);
+            ubTriggers.get(`${tr},${tc}`).push({ move: cand, hook: h });
+          }
+        }
+      } else if (ubMode === "combo" && ubStep === "pick_hook" && ubPendingDest) {
+        const [or, oc] = ubPendingDest;
+        for (const h of UB1_SWEEPS) {
+          const tr = or + h.trig[0], tc = oc + h.trig[1];
+          const cand = leg.find(m => m.tr === or && m.tc === oc && m.sw === h.id);
+          if (cand && pos.inB(tr, tc)) {
+            if (!ubTriggers.has(`${tr},${tc}`)) ubTriggers.set(`${tr},${tc}`, []);
+            ubTriggers.get(`${tr},${tc}`).push({ move: cand, hook: h });
+          }
+        }
+      }
+    }
+
+    const udSpearTriggers = new Map();
+    if (selAbs === UB1 && ubMode === "spear") {
+      const [sr, sc] = sel;
+      for (const sp of UD_SPEARS) {
+        const cand = leg.find(m => m.usp === sp.id);
+        if (!cand) continue;
+        for (const [hr, hc] of pos.udSpearSqs(sr, sc, sp.id)) {
+          udSpearTriggers.set(`${hr},${hc}`, { move: cand, sp });
+        }
+      }
+    }
+
+    const nwTriggers = new Map();
+    if (selAbs === BN) {
+      const [sr, sc] = sel;
+      const origin = (nwMode === "wipe") ? [sr, sc] : (nwMode === "combo" && nwStep === "pick_dir" && nwPendingDest ? nwPendingDest : null);
+      if (origin) {
+        const [or, oc] = origin;
+        for (const d of BN_DIRS) {
+          const cand = leg.find(m => m.tr === or && m.tc === oc && m.nw === d.id);
+          if (!cand) continue;
+          let step = 1, tr = or + d.dr, tc = oc + d.dc;
+          while (pos.inB(tr, tc)) {
+            nwTriggers.set(`${tr},${tc}`, { move: cand, dir: d, isHead: step === 1 });
+            tr += d.dr; tc += d.dc; step++;
+          }
+        }
+      }
+    }
+
+
+    const hydTriggers = new Map();
+    if (selAbs === HYD) {
+      const [sr, sc] = sel;
+      for (const h of HYD_BEAMS) {
+        const tr = sr + h.trig[0], tc = sc + h.trig[1];
+        const cand = leg.find(m => m.hb === h.id);
+        if (cand && pos.inB(tr, tc)) {
+          hydTriggers.set(`${tr},${tc}`, { move: cand, beam: h });
+        }
+      }
+    }
+
+    for (let vr = 0; vr < n; vr++) for (let vc = 0; vc < n; vc++) {
+      const r = flip ? last - vr : vr, c = flip ? last - vc : vc, sq = document.createElement("div");
+      sq.dataset.r = r; sq.dataset.c = c;
+      sq.className = "sq " + ((r + c) % 2 === 0 ? "l" : "d");
+      if (viewLastM && ((viewLastM.fr === r && viewLastM.fc === c) || (viewLastM.tr === r && viewLastM.tc === c))) sq.classList.add("last");
+      if (!isRev && sel && sel[0] === r && sel[1] === c) sq.classList.add("sel");
+      if (!isRev && ubPendingDest && ubPendingDest[0] === r && ubPendingDest[1] === c) sq.classList.add("sel");
+      if (!isRev && nwPendingDest && nwPendingDest[0] === r && nwPendingDest[1] === c) sq.classList.add("sel");
+      if ((wc && wk[0] === r && wk[1] === c) || (bc && bk[0] === r && bk[1] === c)) sq.classList.add("chk");
+
+      const auraCls = auraMap.get(`${r},${c}`);
+      if (auraCls) sq.classList.add(auraCls);
+
+      const p = dp.b[r][c];
+      const fv = p ? dp.frz[r][c] : 0;
+      if (p && fv > 0) {
+        // Ice Lotus Freeze takes visual priority over Time-Stop while active (4..1)
+        sq.classList.add("dm-frz");
+        const fb = document.createElement("span"); fb.className = "dm-fbadge"; fb.textContent = `❄️${fv}`;
+        sq.appendChild(fb);
+      } else if (p && dp.timeStopped(r, c)) {
+        // Falls back to Time-Stop once Freeze counter reaches 0 if still inside a Time-Stop aura
+        sq.classList.add("frz");
+        const fb = document.createElement("span"); fb.className = "fbadge"; fb.textContent = "⏱";
+        sq.appendChild(fb);
+      }
+      const dv = dp.dec[r][c];
+      if (p && dv > 0) {
+        sq.classList.add("dec");
+        const db = document.createElement("span"); db.className = "dbadge";
+        db.textContent = dv === 2 ? "💀2" : "💀1";
+        sq.appendChild(db);
+      }
+      if (p && Math.abs(p) === UB1) {
+        const st = dp.ubSide(p > 0 ? 1 : -1);
+        const ubb = document.createElement("span");
+        ubb.className = "ubbadge" + (st.s > 0 ? " ready" : "");
+        ubb.textContent = st.s > 0 ? "⚡1/1" : `${fmtUbPts(st.p)}/12`;
+        sq.appendChild(ubb);
+      }
+      if (p && Math.abs(p) === BN) {
+        const st = dp.bnSide(p > 0 ? 1 : -1);
+        const ubb = document.createElement("span");
+        ubb.className = "ubbadge" + (st.s > 0 ? " ready" : "");
+        ubb.textContent = `🍎${st.a}${st.s > 0 ? "⚡" : ""}`;
+        sq.appendChild(ubb);
+      }
+      if (p && Math.abs(p) === IDR) {
+        const ubb = document.createElement("span");
+        ubb.className = "ubbadge ice";
+        ubb.textContent = dp.idrMode[r][c] === 1 ? "❄️✚" : "❄️✕";
+        sq.appendChild(ubb);
+      }
+      if (p && Math.abs(p) === MCH) {
+        const ubb = document.createElement("span");
+        const isIce = dp.mcMode[r][c] === 1;
+        ubb.className = "ubbadge " + (isIce ? "ice" : "ready");
+        ubb.textContent = isIce ? "❄️8" : "💣";
+        sq.appendChild(ubb);
+      }
+      if (p && Math.abs(p) === DM) {
+        const st = dp.dmSide(p > 0 ? 1 : -1);
+        const ubb = document.createElement("span");
+        const anyCharge = (st.fan + st.fl + st.frz + st.cl) > 0;
+        ubb.className = "ubbadge" + (anyCharge ? " ice" : "");
+        ubb.textContent = `${st.fan ? "🪭" + st.fan : ""}${st.frz ? "❄️" : ""}${st.cl ? "🧊" + st.cl : ""}` || "0";
+        sq.appendChild(ubb);
+      }
+      if (isRev && viewEv && viewEv.rating && viewLastM && viewLastM.tr === r && viewLastM.tc === c) {
+        const rb = document.createElement("span");
+        rb.className = "rv-badge " + viewEv.rating.cls;
+        rb.textContent = viewEv.rating.sym;
+        rb.title = `${viewEv.rating.label}: ${viewEv.rating.reason}`;
+        sq.appendChild(rb);
+      }
+      if (vc === 0 && !(p && isCommander(Math.abs(p)))) { const rk = document.createElement("span"); rk.className = "cr"; rk.textContent = n - r; sq.appendChild(rk); }
+      if (vr === last) { const fl = document.createElement("span"); fl.className = "cf"; fl.textContent = String.fromCharCode(97 + c); sq.appendChild(fl); }
+      if (p) sq.innerHTML += pieceSVG(Math.abs(p), p > 0 ? 1 : -1);
+
+      if (selAbs === UB1) {
+        const spItem = udSpearTriggers.get(`${r},${c}`);
+        const trigList = ubTriggers.get(`${r},${c}`);
+        if (spItem) {
+          const mk = document.createElement("div");
+          mk.className = "ud-spear-mark";
+          mk.textContent = "🔱";
+          sq.appendChild(mk);
+        } else if (trigList && trigList.length) {
+          const mk = document.createElement("div");
+          mk.className = "swtrig";
+          mk.textContent = trigList.length > 1 ? "⚔️2" : trigList[0].hook.tag[0];
+          sq.appendChild(mk);
+        } else if (ubMode === "move" || (ubMode === "combo" && ubStep === "pick_dest")) {
+          const destMoves = leg.filter(m => m.tr === r && m.tc === c && !(m.tr === sel[0] && m.tc === sel[1]) && m.usp === undefined && (ubMode === "move" ? m.sw === undefined : m.sw >= 0));
+          if (destMoves.length) {
+            const mk = document.createElement("div");
+            mk.className = p ? "ring" : "dot";
+            sq.appendChild(mk);
+          }
+        }
+      } else if (selAbs === BN) {
+        const trigItem = nwTriggers.get(`${r},${c}`);
+        if (nwMode === "drop") {
+          const dropMv = leg.find(m => m.tr === r && m.tc === c && m.nad);
+          if (dropMv) {
+            const mk = document.createElement("div");
+            mk.className = "nw-drop-mark";
+            mk.textContent = "🍏";
+            sq.appendChild(mk);
+          }
+        } else if (nwMode === "swap") {
+          const swapMv = leg.find(m => m.tr === r && m.tc === c && m.nsw);
+          if (swapMv) {
+            const mk = document.createElement("div");
+            mk.className = "nw-swap-mark";
+            mk.textContent = "🔄";
+            sq.appendChild(mk);
+          }
+        } else if (trigItem) {
+          const mk = document.createElement("div");
+          mk.className = "nwtrig";
+          const vTags = flip ? ["↓", "↑", "→", "←"] : ["↑", "↓", "←", "→"];
+          mk.textContent = trigItem.isHead ? vTags[trigItem.dir.id] : "💥";
+          if (!trigItem.isHead) mk.style.opacity = "0.78";
+          sq.appendChild(mk);
+        } else if (nwMode === "move" || (nwMode === "combo" && nwStep === "pick_dest")) {
+          const destMoves = leg.filter(m => m.tr === r && m.tc === c && !(m.tr === sel[0] && m.tc === sel[1]) && !m.nad && !m.nsw && (nwMode === "move" ? m.nw === undefined : m.nw >= 0));
+          if (destMoves.length) {
+            const mk = document.createElement("div");
+            mk.className = p ? "ring" : "dot";
+            sq.appendChild(mk);
+          }
+        }
+      } else if (selAbs === DM) {
+        if (dmMode === "move") {
+          const mv = leg.find(m => m.tr === r && m.tc === c && !m.dfan && !m.dfl && !m.dfrz && !m.dcl);
+          if (mv) {
+            const mk = document.createElement("div");
+            mk.className = p ? "ring" : "dot";
+            sq.appendChild(mk);
+          }
+        } else if (dmMode === "fan") {
+          const mv = leg.find(m => m.tr === r && m.tc === c && m.dfan);
+          if (mv) {
+            const mk = document.createElement("div");
+            mk.className = p ? "ring" : "dot-blue";
+            sq.appendChild(mk);
+          }
+        } else if (dmMode === "flash") {
+          const mv = leg.find(m => m.tr === r && m.tc === c && m.dfl);
+          if (mv) {
+            const mk = document.createElement("div");
+            mk.className = "dm-fl-mark";
+            mk.textContent = "⚡";
+            sq.appendChild(mk);
+          }
+        } else if (dmMode === "clone") {
+          const mv = leg.find(m => m.tr === r && m.tc === c && m.dcl);
+          if (mv) {
+            const mk = document.createElement("div");
+            mk.className = "dm-cl-mark";
+            mk.textContent = "🧊";
+            sq.appendChild(mk);
+          }
+        }
+      } else if (selAbs === HYD) {
+        const trigItem = hydTriggers.get(`${r},${c}`);
+        const leapMove = leg.find(m => m.tr === r && m.tc === c && m.hb === undefined);
+        if (trigItem) {
+          const mk = document.createElement("div");
+          mk.className = "hydtrig";
+          mk.textContent = "☣";
+          sq.appendChild(mk);
+        } else if (leapMove) {
+          const mk = document.createElement("div");
+          mk.className = "dot-blue";
+          sq.appendChild(mk);
+        }
+      } else {
+        const tm = leg.filter(m => m.tr === r && m.tc === c);
+        if (tm.length) {
+          const mk = document.createElement("div");
+          if (tm[0].bl) { mk.className = "ttrig"; mk.textContent = "T"; }
+          else if (tm[0].flr >= 0) { mk.className = "flr-mark"; mk.innerHTML = `<span class="flr-tag">🌸</span>`; }
+          else if (tm[0].poly) { mk.className = "poly-mark"; mk.innerHTML = `<span class="poly-tag">🪄</span>`; }
+          else if (tm[0].gr) { mk.className = "grab-mark"; mk.innerHTML = `<span class="grab-tag">${selAbs === WCH ? "🔮" : "✊"}</span>`; }
+          else if (selAbs === SNP && p) { mk.className = "sniper-reticle"; }
+          else if ((selAbs === SHG || selAbs === WCH || selAbs === WIZ) && !p) { mk.className = "dot-blue"; }
+          else { mk.className = (p || tm[0].ep) ? "ring" : "dot"; }
+          sq.appendChild(mk);
+        }
+      }
+
+      const fx = lastFx.find(x => x.r === r && x.c === c);
+      if (fx) {
+        const fdiv = document.createElement("div");
+        fdiv.className = `fx-layer ${fx.cls}`;
+        fdiv.textContent = fx.ico;
+        sq.appendChild(fdiv);
+        if (fx.burst4) {
+          const b4 = document.createElement("div");
+          b4.className = "burst-4";
+          b4.innerHTML = "<span></span><span></span><span></span><span></span>";
+          sq.appendChild(b4);
+        }
+      }
+
+      sq.onpointerenter = e => {
+        if (e.pointerType !== "mouse") return;
+        if (uiState === "EDITING") {
+          edHover = [r, c];
+          const preview = computeAurasFor(r, c, edType, parseInt($("edCol").value, 10), true);
+          for (const el of bd.children) {
+            const er = +el.dataset.r, ec = +el.dataset.c;
+            el.classList.remove("aura-chrono","aura-ff","aura-deku","aura-bakugo","aura-curse","aura-wiz","aura-boss","aura-hydra","aura-newton","aura-nw-ring3","aura-douma","aura-flr","aura-mch-bomb","aura-mch-ice");
+            const cls = preview.get(`${er},${ec}`);
+            if (cls) el.classList.add(cls);
+          }
+          return;
+        }
+        if (selAbs === UB1) {
+          const spItem = udSpearTriggers.get(`${r},${c}`);
+          if (spItem) {
+            setHoverSplash(pos.udSpearSqs(sel[0], sel[1], spItem.sp.id), "spear");
+            return;
+          }
+          const trigList = ubTriggers.get(`${r},${c}`);
+          if (trigList && trigList.length) {
+            const [or, oc] = ubMode === "sweep" ? sel : ubPendingDest;
+            setHoverSplash(pos.ubSweepSqs(or, oc, trigList[0].hook.id), "boss");
+          } else {
+            setHoverSplash([]);
+          }
+          return;
+        }
+        if (selAbs === BN) {
+          if (nwMode === "drop") {
+            const dropMv = leg.find(m => m.tr === r && m.tc === c && m.nad);
+            setHoverSplash(dropMv ? pos.bnAppleDropSqs(r, c) : [], "newton");
+            return;
+          }
+          const trigItem = nwTriggers.get(`${r},${c}`);
+          if (trigItem) {
+            const [or, oc] = nwMode === "wipe" ? sel : nwPendingDest;
+            setHoverSplash(pos.bnWipeoutSqs(or, oc, trigItem.dir.id), "newton");
+          } else {
+            setHoverSplash([]);
+          }
+          return;
+        }
+        if (selAbs === DM) {
+          if (dmMode === "fan") {
+            const fanMv = leg.find(m => m.tr === r && m.tc === c && m.dfan);
+            setHoverSplash(fanMv ? pos.dmFanSqs(sel[0], sel[1], r, c) : [], "ice");
+          } else {
+            setHoverSplash([]);
+          }
+          return;
+        }
+        if (selAbs === HYD) {
+          const trigItem = hydTriggers.get(`${r},${c}`);
+          if (trigItem) {
+            setHoverSplash(pos.hydSpraySqs(sel[0], sel[1], trigItem.beam.id), "decay");
+          } else {
+            setHoverSplash([]);
+          }
+          return;
+        }
+        const tm = leg.filter(m => m.tr === r && m.tc === c);
+        if (!sel || !tm.length) { setHoverSplash([]); return; }
+        const a = Math.abs(pos.b[sel[0]][sel[1]]);
+        if (a === FLR && tm[0].flr >= 0) {
+          const pl = pos.flrDancePlan(sel[0], sel[1], pos.t, tm[0].flr);
+          const preview = pl ? [...pl.flowers, ...pl.pierces] : [];
+          setHoverSplash(preview, "flr", pl ? [pl.endR, pl.endC] : null);
+          return;
+        }
+        if (a === IDR) {
+          const nextM = pos.idrMode[sel[0]][sel[1]] ^ 1;
+          setHoverSplash(pos.idrFreezeSqs(r, c, nextM), "ice");
+          return;
+        }
+        const hasSp = (a === SAL || a === CDR || a === SAM || a === MIN || (a === BKG && tm[0].bl));
+        setHoverSplash(hasSp ? pos.splashSqs(a, sel[0], sel[1], r, c, tm[0].bl) : [], (a === SAM || a === MIN) ? "slash" : "boom");
+      };
+      sq.oncontextmenu = e => {
+        e.preventDefault();
+        if (uiState === "EDITING" && !royal(Math.abs(pos.b[r][c]))) {
+          pos.b[r][c] = E; pos.dec[r][c] = 0; pos.frz[r][c] = 0; pos.idrMode[r][c] = 0; pos.mcMode[r][c] = 0; pos.rehash(); $("shareInp").value = encodeBoard(pos); render();
+        }
+      };
+      sq.onclick = e => clickSq(r, c, ubTriggers, udSpearTriggers, nwTriggers, hydTriggers, e.pointerType || "mouse");
+      bd.appendChild(sq);
+    }
+    lastFx = []; shakeNow = false;
+    $("turnTxt").textContent = isRev
+      ? `Review: Ply ${reviewPly} / ${reviewGame ? reviewGame.moves.length : 0}`
+      : (isEditing ? `Board Editor (${n}×${n})` : (dp.t === 1 ? "White to move" : "Black to move"));
+    drawBoardArrows(isRev ? viewEv : null, n);
+    renderMovesLog(isRev);
+    updateEvalBar(isRev ? getReviewEvalForPly(reviewPly) : liveEvalCp);
+    syncUbCard();
+    syncNwCard();
+    syncHydCard();
+    syncDmCard();
+    syncFullScreenUI();
+    if (typeof syncBossMusic === "function") syncBossMusic();
+  }
+
+  function clickSq(r, c, ubTriggers, udSpearTriggers, nwTriggers, hydTriggers, pointerType = "mouse") {
+    const dp = (reviewActive && reviewViewPos) ? reviewViewPos : pos;
+    const n = dp.n, p = dp.b[r][c];
+    if (p) {
+      const m = META[Math.abs(p)];
+      const dv = dp.dec[r][c];
+      const fv = dp.frz[r][c];
+      const decNote = dv === 2 ? ` <span style="color:#c084fc;font-weight:700">[💀 Cursed: dies at end of curser's next turn]</span>`
+                    : dv === 1 ? ` <span style="color:#f472b6;font-weight:700">[💀 Decaying: disintegrates at end of this turn!]</span>` : "";
+      const frzNote = fv > 0 ? ` <span style="color:#bae6fd;font-weight:700">[❄️ Frozen: ${fv} turn${fv > 1 ? "s" : ""} left${dp.timeStopped(r, c) ? " • also in Time-Stop" : ""}]</span>`
+                    : (dp.timeStopped(r, c) ? ` <span style="color:#22d3ee;font-weight:700">[⏱ Time-Stopped]</span>` : "");
+      const snpNote = (Math.abs(p) === SNP && n === 10) ? ` <span style="color:#38bdf8;font-weight:700">[10×10 scaled: ortho 1..4 + dist-5 T-bar ±3 wings]</span>` : "";
+      const mcNote = Math.abs(p) === MCH ? (dp.mcMode[r][c] === 1 ? ` <span style="color:#7dd3fc;font-weight:700">[❄️ Next Pre-Move Potion: Ice (8-Turn Freeze)]</span>` : ` <span style="color:#fca5a5;font-weight:700">[💣 Next Pre-Move Potion: Bomb (Destroy)]</span>`) : "";
+      $("ruleTxt").innerHTML = `<b>${m.n}:</b> ${m.r}${snpNote}${mcNote}${frzNote}${decNote}`;
+    }
+    if (uiState === "EDITING") {
+      const col = parseInt($("edCol").value, 10), sp = col * edType;
+      if (edType === E) {
+        if (!royal(Math.abs(pos.b[r][c]))) { pos.b[r][c] = E; pos.dec[r][c] = 0; pos.frz[r][c] = 0; pos.idrMode[r][c] = 0; pos.mcMode[r][c] = 0; }
+      } else if (royal(edType) || uniqueBoss(edType)) {
+        for (let rr = 0; rr < n; rr++) for (let cc = 0; cc < n; cc++) {
+          const cur = pos.b[rr][cc];
+          if (cur * col > 0 && ((royal(edType) && royal(Math.abs(cur))) || (uniqueBoss(edType) && isCommander(Math.abs(cur))))) {
+            pos.b[rr][cc] = E; pos.dec[rr][cc] = 0;
+          }
+        }
+        pos.b[r][c] = sp; pos.dec[r][c] = 0;
+        if (edType === UB1) {
+          if (col === 1) pos.ub.w = { s: 1, p: 0, sp: 2 };
+          else pos.ub.b = { s: 1, p: 0, sp: 2 };
+        } else if (edType === BN) {
+          if (col === 1) pos.bn.w = { s: 1, a: 1, ad: 2 };
+          else pos.bn.b = { s: 1, a: 1, ad: 2 };
+        } else if (edType === DM) {
+          if (col === 1) pos.dm.w = { fan: 3, fl: 3, frz: 1, cl: 2 };
+          else pos.dm.b = { fan: 3, fl: 3, frz: 1, cl: 2 };
+        }
+        pos.frz[r][c] = 0; pos.idrMode[r][c] = 0; pos.mcMode[r][c] = 0;
+      } else if (!royal(Math.abs(pos.b[r][c]))) {
+        pos.b[r][c] = pos.b[r][c] === sp ? E : sp; pos.dec[r][c] = 0; pos.frz[r][c] = 0; pos.idrMode[r][c] = 0; pos.mcMode[r][c] = 0;
+      }
+      const placed = pos.b[r][c];
+      if (placed) {
+        const m = META[Math.abs(placed)];
+        $("ruleTxt").innerHTML = `<b>${m.n}:</b> ${m.r}`;
+      }
+      pos.rehash();
+      $("shareInp").value = encodeBoard(pos);
+      render(); return;
+    }
+    if (reviewActive || uiState !== "HUMAN_TURN") return;
+
+    const isTouch = pointerType !== "mouse";
+
+    if (sel && Math.abs(pos.b[sel[0]][sel[1]]) === UB1) {
+      const spItem = udSpearTriggers.get(`${r},${c}`);
+      if (spItem) {
+        const key = `udsp_${spItem.sp.id}`;
+        if (isTouch && touchPreviewKey !== key) {
+          touchPreviewKey = key;
+          setHoverSplash(pos.udSpearSqs(sel[0], sel[1], spItem.sp.id), "spear");
+          $("ubHintTxt").textContent = "Tap again to launch Twin Spears!";
+          return;
+        }
+        touchPreviewKey = null;
+        setHoverSplash([]);
+        execMove(spItem.move);
+        return;
+      }
+      const trigList = ubTriggers.get(`${r},${c}`);
+      if (trigList && trigList.length) {
+        touchPreviewKey = null;
+        if (trigList.length === 1) {
+          execMove(trigList[0].move);
+        } else {
+          const pg = $("pGrid"); pg.innerHTML = "";
+          $("modalTitle").textContent = "Choose Sweep Spin";
+          for (const item of trigList) {
+            const b = document.createElement("button"); b.className = "pbtn boss";
+            b.style.padding = "10px 6px";
+            b.innerHTML = `<span style="font-size:16px">🩸</span><span>${item.hook.name}</span>`;
+            b.onclick = () => { $("pModal").classList.remove("open"); $("modalTitle").textContent = "Promote Pawn To"; execMove(item.move); };
+            pg.appendChild(b);
+          }
+          $("pModal").classList.add("open");
+        }
+        return;
+      }
+
+      if (ubMode === "move") {
+        const mv = leg.find(m => m.tr === r && m.tc === c && m.sw === undefined && m.usp === undefined);
+        if (mv) { execMove(mv); return; }
+      } else if (ubMode === "combo") {
+        const hasComboFromHere = leg.some(m => m.tr === r && m.tc === c && !(m.tr === sel[0] && m.tc === sel[1]) && m.sw >= 0);
+        if (hasComboFromHere) {
+          ubPendingDest = [r, c];
+          ubStep = "pick_hook";
+          touchPreviewKey = null;
+          render();
+          return;
+        }
+        if (ubStep === "pick_hook") {
+          ubPendingDest = null;
+          ubStep = "pick_dest";
+          touchPreviewKey = null;
+          render();
+          return;
+        }
+      }
+    }
+
+    if (sel && Math.abs(pos.b[sel[0]][sel[1]]) === BN) {
+      if (nwMode === "drop") {
+        const dropMv = leg.find(m => m.tr === r && m.tc === c && m.nad);
+        if (dropMv) {
+          const key = `nwad_${r}_${c}`;
+          if (isTouch && touchPreviewKey !== key) {
+            touchPreviewKey = key;
+            setHoverSplash(pos.bnAppleDropSqs(r, c), "newton");
+            $("nwHintTxt").textContent = "Tap the highlighted square again to drop the Gravity Apple!";
+            return;
+          }
+          touchPreviewKey = null;
+          setHoverSplash([]);
+          execMove(dropMv);
+          return;
+        }
+      } else if (nwMode === "swap") {
+        const swapMv = leg.find(m => m.tr === r && m.tc === c && m.nsw);
+        if (swapMv) {
+          touchPreviewKey = null;
+          execMove(swapMv);
+          return;
+        }
+      }
+      const trigItem = nwTriggers.get(`${r},${c}`);
+      if (trigItem) {
+        touchPreviewKey = null;
+        execMove(trigItem.move);
+        return;
+      }
+
+      if (nwMode === "move") {
+        const mv = leg.find(m => m.tr === r && m.tc === c && m.nw === undefined && !m.nad && !m.nsw);
+        if (mv) { execMove(mv); return; }
+      } else if (nwMode === "combo") {
+        const hasComboFromHere = leg.some(m => m.tr === r && m.tc === c && !(m.tr === sel[0] && m.tc === sel[1]) && m.nw >= 0);
+        if (hasComboFromHere) {
+          nwPendingDest = [r, c];
+          nwStep = "pick_dir";
+          touchPreviewKey = null;
+          render();
+          return;
+        }
+        if (nwStep === "pick_dir") {
+          nwPendingDest = null;
+          nwStep = "pick_dest";
+          touchPreviewKey = null;
+          render();
+          return;
+        }
+      }
+    }
+
+    if (sel && Math.abs(pos.b[sel[0]][sel[1]]) === DM) {
+      if (dmMode === "move") {
+        const mv = leg.find(m => m.tr === r && m.tc === c && !m.dfan && !m.dfl && !m.dfrz && !m.dcl);
+        if (mv) { execMove(mv); return; }
+      } else if (dmMode === "fan") {
+        const mv = leg.find(m => m.tr === r && m.tc === c && m.dfan);
+        if (mv) {
+          const key = `dmfan_${r}_${c}`;
+          if (isTouch && touchPreviewKey !== key) {
+            touchPreviewKey = key;
+            setHoverSplash(pos.dmFanSqs(sel[0], sel[1], r, c), "ice");
+            $("dmHintTxt").textContent = "Tap the highlighted square again to unleash Fan Sweep!";
+            return;
+          }
+          touchPreviewKey = null;
+          execMove(mv);
+          return;
+        }
+      } else if (dmMode === "flash") {
+        const mv = leg.find(m => m.tr === r && m.tc === c && m.dfl);
+        if (mv) { execMove(mv); return; }
+      } else if (dmMode === "clone") {
+        const mv = leg.find(m => m.tr === r && m.tc === c && m.dcl);
+        if (mv) { execMove(mv); return; }
+      }
+    }
+
+    if (sel && Math.abs(pos.b[sel[0]][sel[1]]) === HYD) {
+      const trigItem = hydTriggers.get(`${r},${c}`);
+      if (trigItem) {
+        const key = `hyd_${r}_${c}`;
+        if (isTouch && touchPreviewKey !== key) {
+          touchPreviewKey = key;
+          setHoverSplash(pos.hydSpraySqs(sel[0], sel[1], trigItem.beam.id), "decay");
+          $("hydHintTxt").textContent = "Tap the purple trigger again to fire Decay Spray!";
+          return;
+        }
+        touchPreviewKey = null;
+        execMove(trigItem.move);
+        return;
+      }
+      const leapMove = leg.find(m => m.tr === r && m.tc === c && m.hb === undefined);
+      if (leapMove) { execMove(leapMove); return; }
+    }
+
+    const tm = sel && !isCommander(Math.abs(pos.b[sel[0]][sel[1]])) && Math.abs(pos.b[sel[0]][sel[1]]) !== HYD ? leg.filter(m => m.tr === r && m.tc === c) : [];
+    if (tm.length) {
+      if (isTouch && tm[0].bl) {
+        const key = `bkg_${r}_${c}`;
+        if (touchPreviewKey !== key) {
+          touchPreviewKey = key;
+          setHoverSplash(pos.splashSqs(BKG, sel[0], sel[1], r, c, 1), "boom");
+          return;
+        }
+      }
+      if (isTouch && tm[0].flr >= 0) {
+        const key = `flr_${r}_${c}`;
+        if (touchPreviewKey !== key) {
+          touchPreviewKey = key;
+          const pl = pos.flrDancePlan(sel[0], sel[1], pos.t, tm[0].flr);
+          setHoverSplash(pl ? [...pl.flowers, ...pl.pierces] : [], "flr", pl ? [pl.endR, pl.endC] : null);
+          return;
+        }
+      }
+      touchPreviewKey = null;
+      if (tm.length > 1 && tm[0].pr) {
+        const pg = $("pGrid"); pg.innerHTML = "";
+        $("modalTitle").textContent = "Promote Pawn To";
+        for (const m of tm) {
+          const x = META[m.pr], b = document.createElement("button"); b.className = "pbtn";
+          b.innerHTML = `${pieceSVG(m.pr, pos.t)}<span>${x.n}</span>`;
+          b.onclick = () => { $("pModal").classList.remove("open"); execMove(m); };
+          pg.appendChild(b);
+        }
+        $("pModal").classList.add("open");
+      } else execMove(tm[0]);
+      return;
+    }
+
+    touchPreviewKey = null;
+    if (p * pos.t > 0) {
+      sel = [r, c];
+      leg = pos.legal(false).filter(m => m.fr === r && m.fc === c);
+      ubMode = "move"; ubStep = "pick_dest"; ubPendingDest = null; nwMode = "move"; nwStep = "pick_dest"; nwPendingDest = null; dmMode = "move";
+      render();
+    } else {
+      sel = null; leg = []; resetUbUI(); render();
+    }
+  }
+
+  $("bUbMove").onclick  = () => { ubMode = "move";  ubStep = "pick_dest"; ubPendingDest = null; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bUbSweep").onclick = () => { ubMode = "sweep"; ubStep = "pick_hook"; ubPendingDest = null; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bUbCombo").onclick = () => { ubMode = "combo"; ubStep = "pick_dest"; ubPendingDest = null; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bUbSpear").onclick = () => { ubMode = "spear"; ubStep = "pick_dest"; ubPendingDest = null; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bNwMove").onclick  = () => { nwMode = "move";  nwStep = "pick_dest"; nwPendingDest = null; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bNwWipe").onclick  = () => { nwMode = "wipe";  nwStep = "pick_dir";  nwPendingDest = null; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bNwCombo").onclick = () => { nwMode = "combo"; nwStep = "pick_dest"; nwPendingDest = null; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bNwDrop").onclick  = () => { nwMode = "drop";  nwStep = "pick_dest"; nwPendingDest = null; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bNwSwap").onclick  = () => { nwMode = "swap";  nwStep = "pick_dest"; nwPendingDest = null; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bDmMove").onclick  = () => { dmMode = "move";  touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bDmFan").onclick   = () => { dmMode = "fan";   touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bDmFlash").onclick = () => { dmMode = "flash"; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bDmClone").onclick = () => { dmMode = "clone"; touchPreviewKey = null; setHoverSplash([]); render(); };
+  $("bDmFreeze").onpointerenter = (e) => {
+    if (e.pointerType === "mouse" && sel && Math.abs(pos.b[sel[0]][sel[1]]) === DM) {
+      setHoverSplash(pos.dmFreezeSqs(sel[0], sel[1]), "lotus");
+    }
+  };
+  $("bDmFreeze").onpointerleave = (e) => { if (e.pointerType === "mouse") setHoverSplash([]); };
+  $("bDmFreeze").onclick = () => {
+    if (uiState !== "HUMAN_TURN" || !sel || Math.abs(pos.b[sel[0]][sel[1]]) !== DM) return;
+    const cand = leg.find(m => m.dfrz);
+    if (cand) { setHoverSplash([]); execMove(cand); }
+  };
+
+
+  function renderPalette() {
+    const col = parseInt($("edCol").value, 10);
+    const pal = $("pal");
+    pal.innerHTML = "";
+    const eraseBtn = document.createElement("button");
+    eraseBtn.className = "pbtn" + (edType === E ? " sel" : "");
+    eraseBtn.dataset.t = String(E);
+    eraseBtn.innerHTML = `<span style="font-size:18px;line-height:26px;">🧹</span><span>Erase</span>`;
+    eraseBtn.onclick = () => {
+      edType = E;
+      document.querySelectorAll("#pal .pbtn").forEach(x => x.classList.toggle("sel", +x.dataset.t === E));
+      $("ruleTxt").innerHTML = `<b>Eraser:</b> Click (or right-click) any non-royal piece on the board to remove it.`;
+    };
+    pal.appendChild(eraseBtn);
+
+    for (const t of ALL_PIECES) {
+      const b = document.createElement("button"); b.className = "pbtn" + (t === edType ? " sel" : ""); b.dataset.t = t;
+      b.innerHTML = `${pieceSVG(t, col)}<span>${META[t].n}</span>`;
+      b.onclick = () => {
+        edType = t;
+        document.querySelectorAll("#pal .pbtn").forEach(x => x.classList.toggle("sel", +x.dataset.t === t));
+        $("ruleTxt").innerHTML = `<b>${META[t].n}:</b> ${META[t].r}`;
+      };
+      pal.appendChild(b);
+    }
+  }
+  renderPalette();
+  $("edCol").onchange = renderPalette;
+
+  $("bCancelPromo").onclick = closeModal;
+  $("pModal").onclick = e => { if (e.target === $("pModal")) closeModal(); };
+
+  $("bCopyCode").onclick = async () => {
+    const code = encodeBoard((reviewActive && reviewViewPos) ? reviewViewPos : pos);
+    $("shareInp").value = code;
+    try {
+      await navigator.clipboard.writeText(code);
+      pill("Code Copied!", "ok");
+    } catch (_) {
+      $("shareInp").select();
+      pill("Select & Ctrl+C", "warn");
+    }
+    setTimeout(syncPill, 1400);
+  };
+  $("bLoadCode").onclick = () => {
+    try {
+      const rawCode = $("shareInp").value.trim();
+      const np = decodeBoard(rawCode);
+      $("bEdit").textContent = "🛠 Edit: OFF"; $("bEdit").className = ""; $("edBox").style.display = "none";
+      startLoadedPosition(np, rawCode);
+      pill(`Custom ${np.n}×${np.n} Loaded!`, "ok");
+      setTimeout(syncPill, 1400);
+    } catch (err) {
+      alert("Invalid Board Code: " + err.message);
+    }
+  };
+
+  $("sizeSel").onchange = () => {
+    const n = parseInt($("sizeSel").value, 10) || 8;
+    load($("preSel").value, n);
+  };
+
+  $("promoSel").onchange = () => {
+    setPromoMode($("promoSel").value);
+    eng.tt.clear(); eng.lastTtSig = "";
+    if (sel && uiState === "HUMAN_TURN") {
+      leg = pos.legal(false).filter(m => m.fr === sel[0] && m.fc === sel[1]);
+      render();
+    } else if (uiState === "BOT_THINKING") {
+      cancelSearch();
+      advanceTurnState();
+    }
+  };
+
+  $("bRun").onclick = () => {
+    if ($("modeSel").value === "pvp" || uiState === "EDITING" || uiState === "GAME_OVER" || uiState === "CUTSCENE" || reviewActive) return;
+    botArmed = !botArmed;
+    if (!botArmed) cancelSearch();
+    syncBotUI();
+    advanceTurnState();
+  };
+
+  const onBotSettingChange = () => {
+    if (uiState === "BOT_THINKING") {
+      cancelSearch();
+      advanceTurnState();
+    }
+  };
+  $("bot1Lvl").onchange = onBotSettingChange;
+  $("bot2Lvl").onchange = onBotSettingChange;
+  $("bot1Style").onchange = onBotSettingChange;
+  $("bot2Style").onchange = onBotSettingChange;
+
+  $("modeSel").onchange = () => {
+    cancelSearch();
+    const m = $("modeSel").value;
+    botArmed = (m !== "bvb" && m !== "pvp");
+    syncBotUI();
+    if (uiState !== "EDITING" && uiState !== "GAME_OVER" && uiState !== "CUTSCENE" && !reviewActive) advanceTurnState();
+  };
+
+  $("bLoad").onclick = () => load($("preSel").value);
+  $("bReset").onclick = () => {
+    if (loadedShareCode) {
+      try {
+        startLoadedPosition(decodeBoard(loadedShareCode), loadedShareCode);
+        return;
+      } catch (_) {}
+    }
+    load($("preSel").value);
+  };
+  $("bFlip").onclick = () => { flip = !flip; render(); };
+
+  $("bUndo").onclick = () => {
+    if (uiState === "EDITING" || !hist.length) return;
+    cancelSearch();
+    clearBossCutin();
+    exitReviewMode(true);
+    closeModal();
+    const popOne = () => {
+      if (!hist.length) return;
+      const k = pos.key(), c = eng.histCnt.get(k) || 0;
+      c <= 1 ? eng.histCnt.delete(k) : eng.histCnt.set(k, c - 1);
+      pos.unmake(hist.pop()); log.pop(); gameMoves.pop();
+    };
+    popOne();
+    const m = $("modeSel").value;
+    if ((m === "pvb" || m === "bvp") && isBotTurn(pos.t) && hist.length) popOne();
+    sel = null; leg = []; resetUbUI(); lastM = hist.length ? hist[hist.length - 1].m : null;
+    $("shareInp").value = encodeBoard(pos);
+    if (m === "bvb") botArmed = false;
+    else if (m === "pvb" || m === "bvp") botArmed = true;
+    syncBotUI();
+    advanceTurnState();
+  };
+
+  $("bEdit").onclick = () => {
+    cancelSearch();
+    clearBossCutin();
+    closeModal();
+    if (uiState !== "EDITING") {
+      exitReviewMode(true);
+      uiState = "EDITING";
+      $("bEdit").textContent = "🛠 Edit: ON"; $("bEdit").className = "ok"; $("edBox").style.display = "block";
+      sel = null; leg = []; resetUbUI(); edHover = null; render(); syncPill();
+    } else {
+      if (!pos.findK(1) || !pos.findK(-1)) { alert("Both sides need a King or Chrono-King!"); return; }
+      pos.cas = calcCastles(pos); pos.ep = -1; pos.hm = 0; pos.rehash();
+      $("bEdit").textContent = "🛠 Edit: OFF"; $("bEdit").className = ""; $("edBox").style.display = "none";
+      startLoadedPosition(pos, encodeBoard(pos));
+    }
+  };
+
+  $("bMir").onclick = () => {
+    const n = pos.n, last = n - 1, whiteCopy = [];
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      if (pos.b[r][c] < 0) { pos.b[r][c] = E; pos.dec[r][c] = 0; }
+      else if (pos.b[r][c] > 0) whiteCopy.push([r, c, pos.b[r][c]]);
+    }
+    for (const [r, c, v] of whiteCopy) {
+      const mr = last - r;
+      if (pos.b[mr][c] === E) { pos.b[mr][c] = -v; pos.dec[mr][c] = 0; }
+    }
+    for (let r = 0; r < n; r++) { pos.frz[r].fill(0); pos.idrMode[r].fill(0); pos.mcMode[r].fill(0); }
+    pos.ub.b = { ...pos.ub.w }; pos.bn.b = { ...pos.bn.w }; pos.dm.b = { ...pos.dm.w };
+    pos.rehash();
+    $("shareInp").value = encodeBoard(pos);
+    render();
+  };
+  $("bClr").onclick = () => load("kings");
+  $("bPlay").onclick = () => {
+    if (!pos.findK(1) || !pos.findK(-1)) { alert("Both sides need a King or Chrono-King!"); return; }
+    pos.t = parseInt($("edTurn").value, 10);
+    pos.cas = calcCastles(pos); pos.ep = -1; pos.hm = 0; pos.rehash();
+    $("bEdit").textContent = "🛠 Edit: OFF"; $("bEdit").className = ""; $("edBox").style.display = "none";
+    startLoadedPosition(pos, encodeBoard(pos));
+  };
+
+
+
+  /* ==========================================================================
+     7B. POST-GAME BASE LV 8 EVALUATOR, EVAL BAR, REPLAY & SAVED GAME HISTORY
+     ========================================================================== */
+  function loadSavedGames() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          savedGames = parsed;
+          // Upgrade any older saved game accuracies to v31 CAPS2 tier-calibrated accuracy
+          for (const g of savedGames) {
+            if (!Array.isArray(g.evals)) continue;
+            let upgraded = false;
+            for (const ev of g.evals) {
+              if (!ev || !ev.rating) continue;
+              const isForced = ev.rating.reason && ev.rating.reason.startsWith("Forced");
+              if (ev.v33 !== 1) {
+                ev.forced = ev.forced ?? isForced;
+                ev.rating = classifyMove(ev, ev.ply ?? 0);
+                ev.v33 = 1;
+                upgraded = true;
+              }
+            }
+            if (upgraded || reconcileGameEvals(g)) {
+              const sum = computeGameSummary(g.evals);
+              g.accW = sum.accW; g.accB = sum.accB;
+            }
+          }
+        }
+      }
+    } catch (_) { savedGames = []; }
+    renderSavedGamesList();
+  }
+
+  function persistSavedGames() {
+    try {
+      if (savedGames.length > 30) savedGames = savedGames.slice(0, 30);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedGames));
+    } catch (_) {
+      // Quota fallback: prune oldest entries until save succeeds
+      while (savedGames.length > 1) {
+        savedGames.pop();
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(savedGames)); break; } catch (__) {}
+      }
+    }
+  }
+
+  function updateEvalBar(cpW) {
+    const bar = $("evalBar"), fill = $("evalFillW"), lTop = $("evalLblTop"), lBot = $("evalLblBot");
+    if (!bar || !fill) return;
+    bar.classList.toggle("flipped", flip);
+
+    let pctW = 50;
+    if (cpW === null || cpW === undefined) {
+      pctW = 50;
+    } else if (cpW > MTHR) {
+      pctW = 100;
+    } else if (cpW < -MTHR) {
+      pctW = 0;
+    } else {
+      pctW = Math.max(3, Math.min(97, 50 + 46 * Math.tanh(cpW / 550)));
+    }
+    fill.style.height = pctW.toFixed(1) + "%";
+
+    const txt = (cpW === null || cpW === undefined) ? "0.0" : formatEvalShort(cpW);
+    const whiteAdv = (cpW ?? 0) >= 0;
+    lTop.textContent = ""; lBot.textContent = "";
+    if (!flip) {
+      // White is at bottom, Black at top
+      if (whiteAdv) { lBot.textContent = txt; lBot.className = "eval-lbl bot on-light"; }
+      else          { lTop.textContent = txt; lTop.className = "eval-lbl top on-dark"; }
+    } else {
+      // White is at top, Black at bottom
+      if (whiteAdv) { lTop.textContent = txt; lTop.className = "eval-lbl top on-light"; }
+      else          { lBot.textContent = txt; lBot.className = "eval-lbl bot on-dark"; }
+    }
+  }
+
+  function getReviewEvalForPly(ply) {
+    if (!reviewGame || !reviewGame.evals) return 0;
+    if (ply <= 0) {
+      const ev0 = reviewGame.evals[0];
+      return ev0 ? ev0.bestScoreWhite : 0;
+    }
+    const ev = reviewGame.evals[ply - 1];
+    return ev ? ev.playedScoreWhite : 0;
+  }
+
+  function drawBoardArrows(ev, n) {
+    const svg = $("boardArrowSvg");
+    if (!svg) return;
+    svg.innerHTML = "";
+    if (!ev || !ev.bestMove || !ev.playedMove) return;
+
+    const bm = ev.bestMove;
+    const pm = ev.playedMove;
+    const sameAsBest = sameMove(bm, pm);
+    if (sameAsBest && ev.rating && (ev.rating.key === "best" || ev.rating.key === "standard")) return;
+
+    const cell = 100 / n;
+    const toXY = (r, c) => {
+      const vr = flip ? (n - 1 - r) : r;
+      const vc = flip ? (n - 1 - c) : c;
+      return [(vc + 0.5) * cell, (vr + 0.5) * cell];
+    };
+
+    const isStationary = (bm.fr === bm.tr && bm.fc === bm.tc);
+    const color = sameAsBest ? "rgba(56,189,248,0.82)" : "rgba(34,197,94,0.86)";
+    const strokeClr = sameAsBest ? "#0ea5e9" : "#16a34a";
+
+    if (isStationary) {
+      const [cx, cy] = toXY(bm.fr, bm.fc);
+      let extra = "";
+      if (bm.nw >= 0) {
+        const d = BN_DIRS[bm.nw];
+        const [ex, ey] = toXY(Math.max(0, Math.min(n - 1, bm.fr + d.dr * 3)), Math.max(0, Math.min(n - 1, bm.fc + d.dc * 3)));
+        extra = `<line x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${cell * 0.22}" stroke-linecap="round" marker-end="url(#rvArrowHead)" />`;
+      } else if (bm.sw >= 0) {
+        const h = UB1_SWEEPS[bm.sw];
+        const [ex, ey] = toXY(Math.max(0, Math.min(n - 1, bm.fr + h.trig[0])), Math.max(0, Math.min(n - 1, bm.fc + h.trig[1])));
+        extra = `<line x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${cell * 0.22}" stroke-linecap="round" marker-end="url(#rvArrowHead)" />`;
+      } else if (bm.hb >= 0) {
+        const hb = HYD_BEAMS[bm.hb];
+        const [ex, ey] = toXY(Math.max(0, Math.min(n - 1, bm.fr + hb.trig[0])), Math.max(0, Math.min(n - 1, bm.fc + hb.trig[1])));
+        extra = `<line x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${cell * 0.20}" stroke-linecap="round" marker-end="url(#rvArrowHead)" />`;
+      } else if (bm.dfrz) {
+        let diagLines = "";
+        for (const [dr, dc] of VEC.DD) {
+          let er = bm.fr, ec = bm.fc;
+          while (er + dr >= 0 && er + dr < n && ec + dc >= 0 && ec + dc < n) { er += dr; ec += dc; }
+          const [ex, ey] = toXY(er, ec);
+          diagLines += `<line x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}" stroke="rgba(186,230,253,0.88)" stroke-width="${cell * 0.12}" stroke-dasharray="3 1.8" stroke-linecap="round" />`;
+        }
+        extra = `${diagLines}<rect x="${cx - cell * 2.4}" y="${cy - cell * 2.4}" width="${cell * 4.8}" height="${cell * 4.8}" rx="${cell * 0.4}" fill="none" stroke="rgba(186,230,253,0.9)" stroke-width="${cell * 0.12}" stroke-dasharray="3 2" />`;
+      }
+      svg.innerHTML = `<defs><marker id="rvArrowHead" markerWidth="4" markerHeight="4" refX="2.5" refY="2" orient="auto"><polygon points="0 0, 4 2, 0 4" fill="${color}" /></marker></defs>
+        <circle cx="${cx}" cy="${cy}" r="${cell * 0.42}" fill="none" stroke="${strokeClr}" stroke-width="${cell * 0.1}" stroke-dasharray="2.5 1.5" />
+        ${extra}`;
+      return;
+    }
+
+    const [x1, y1] = toXY(bm.fr, bm.fc);
+    const [x2, y2] = toXY(bm.tr, bm.tc);
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const trimEnd = cell * 0.24;
+    const ex = x2 - (dx / len) * trimEnd;
+    const ey = y2 - (dy / len) * trimEnd;
+
+    const comboRing = (bm.nw >= 0 || bm.sw >= 0 || bm.bl || bm.dfan || bm.dcl || bm.dfl) ? `<circle cx="${x2}" cy="${y2}" r="${cell * 0.38}" fill="none" stroke="${(bm.dfan || bm.dcl || bm.dfl) ? "#7dd3fc" : "#f43f5e"}" stroke-width="${cell * 0.09}" stroke-dasharray="2.2 1.4" />` : "";
+    svg.innerHTML = `<defs><marker id="rvArrowHead" markerWidth="4" markerHeight="4" refX="2.2" refY="2" orient="auto"><polygon points="0 0, 4 2, 0 4" fill="${color}" /></marker></defs>
+      <line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${cell * 0.22}" stroke-linecap="round" marker-end="url(#rvArrowHead)" />${comboRing}`;
+  }
+
+  function renderMovesLog(isRev) {
+    const lb = $("logBox");
+    const movesArr = isRev && reviewGame ? reviewGame.moves : gameMoves;
+    const evalsArr = isRev && reviewGame ? (reviewGame.evals || []) : [];
+
+    if (!movesArr.length) {
+      lb.textContent = "No moves yet.";
+      return;
+    }
+
+    let html = "";
+    for (let i = 0; i < movesArr.length; i += 2) {
+      const mW = movesArr[i], mB = movesArr[i + 1];
+      const eW = evalsArr[i], eB = evalsArr[i + 1];
+      const renderPill = (m, ev, plyNum) => {
+        if (!m) return "";
+        const curCls = (isRev && reviewPly === plyNum) ? " cur" : "";
+        const tag = ev && ev.rating ? `<span class="mv-tag ${ev.rating.cls}">${ev.rating.sym}</span>` : "";
+        const evTxt = ev ? `<span class="mv-ev">${formatEvalShort(ev.playedScoreWhite)}</span>` : "";
+        return `<span class="mv-pill${curCls}" data-ply="${plyNum}">${m.san || "?"}${tag}${evTxt}</span>`;
+      };
+      html += `<div><b>${Math.floor(i / 2) + 1}.</b> ${renderPill(mW, eW, i + 1)} ${renderPill(mB, eB, i + 2)}</div>`;
+    }
+    lb.innerHTML = html;
+
+    lb.querySelectorAll(".mv-pill").forEach(el => {
+      el.onclick = () => {
+        const pNum = parseInt(el.dataset.ply, 10);
+        if (reviewActive && reviewGame) {
+          goToReviewPly(pNum);
+        } else if (uiState === "GAME_OVER" && gameMoves.length > 0) {
+          const g = savedGames.find(x => x.id === gameId);
+          if (g) { enterReviewMode(g, false); goToReviewPly(pNum); }
+        }
+      };
+    });
+
+    if (isRev) {
+      const curEl = lb.querySelector(".mv-pill.cur");
+      if (curEl) curEl.scrollIntoView({ block: "nearest" });
+    } else {
+      lb.scrollTop = lb.scrollHeight;
+    }
+  }
+
+  function renderSparkline() {
+    const svg = $("rvSpark");
+    if (!svg || !reviewGame) return;
+    const total = reviewGame.moves.length;
+    if (!total) { svg.innerHTML = ""; return; }
+    const W = 380, H = 58, mid = H / 2;
+    const pts = [];
+    const stepX = total > 1 ? W / total : W;
+
+    // Starting eval point (ply 0)
+    const ev0 = reviewGame.evals[0] ? reviewGame.evals[0].bestScoreWhite : 0;
+    const yOf = cpW => {
+      if (cpW === null || cpW === undefined) return mid;
+      if (cpW > MTHR) return 3;
+      if (cpW < -MTHR) return H - 3;
+      return mid - (mid - 4) * Math.tanh(cpW / 550);
+    };
+    pts.push(`0,${yOf(ev0).toFixed(1)}`);
+
+    let dots = "";
+    for (let i = 0; i < total; i++) {
+      const ev = reviewGame.evals[i];
+      if (!ev) continue;
+      const x = ((i + 1) * stepX).toFixed(1);
+      const y = yOf(ev.playedScoreWhite).toFixed(1);
+      pts.push(`${x},${y}`);
+      if (ev.rating && ["superblunder", "blunder", "brilliant", "magnificent", "mysterious"].includes(ev.rating.key)) {
+        const dc = ev.rating.key === "superblunder" || ev.rating.key === "blunder" ? "#ef4444"
+                 : (ev.rating.key === "magnificent" ? "#f59e0b" : (ev.rating.key === "mysterious" ? "#a855f7" : "#06b6d4"));
+        dots += `<circle cx="${x}" cy="${y}" r="2.8" fill="${dc}" stroke="#090c10" stroke-width="0.8" />`;
+      }
+    }
+
+    const curX = (reviewPly * stepX).toFixed(1);
+    const polyPts = pts.join(" ");
+    const areaPts = `0,${mid} ${polyPts} ${pts.length ? pts[pts.length - 1].split(",")[0] : 0},${mid}`;
+
+    svg.innerHTML = `
+      <line x1="0" y1="${mid}" x2="${W}" y2="${mid}" stroke="#334155" stroke-width="1" stroke-dasharray="3 2" />
+      <polygon points="${areaPts}" fill="rgba(226,232,240,0.14)" />
+      <polyline points="${polyPts}" fill="none" stroke="#93c5fd" stroke-width="1.8" stroke-linejoin="round" />
+      ${dots}
+      <line x1="${curX}" y1="0" x2="${curX}" y2="${H}" stroke="#facc15" stroke-width="1.5" />
+    `;
+  }
+
+  function renderReviewReportCard() {
+    if (!reviewGame) return;
+    const sum = computeGameSummary(reviewGame.evals || []);
+    $("rvAccW").textContent = sum.accW !== null ? sum.accW.toFixed(1) + "%" : "—";
+    $("rvAccB").textContent = sum.accB !== null ? sum.accB.toFixed(1) + "%" : "—";
+
+    const total = reviewGame.moves.length;
+    const pct = total ? Math.round((sum.done / total) * 100) : 0;
+    $("rvProgFill").style.width = pct + "%";
+    if (!reviewRunning) {
+      $("rvProgTxt").innerHTML = `<span>${sum.done === total && total > 0 ? "Lv 8 Analysis Complete (Saved)" : "Base Mode Lv 8 • Post-Game Only"}</span><span>${sum.done} / ${total}</span>`;
+    }
+
+    const tbody = $("rvReportBody");
+    let rows = "";
+    for (const k of RATING_ORDER) {
+      const rm = RATING_META[k];
+      const cw = sum.countsW[k] || 0, cb = sum.countsB[k] || 0;
+      const dim = (cw === 0 && cb === 0) ? ' style="opacity:0.48"' : "";
+      rows += `<tr${dim}><td><span class="mv-tag ${rm.cls}" style="min-width:26px;text-align:center;margin-right:6px;">${rm.sym}</span>${rm.label}</td><td class="num">${cw}</td><td class="num">${cb}</td></tr>`;
+    }
+    tbody.innerHTML = rows;
+
+    // Selected move verdict box
+    const vb = $("rvVerdict");
+    if (reviewPly === 0) {
+      vb.innerHTML = `<b>Starting Position</b> — ${reviewGame.preset} (${reviewGame.n}×${reviewGame.n}, ${reviewGame.promoMode} promo). Use <b>▶</b> to step through each move.`;
+    } else {
+      const mv = reviewGame.moves[reviewPly - 1];
+      const ev = reviewGame.evals ? reviewGame.evals[reviewPly - 1] : null;
+      const moveNo = Math.floor((reviewPly - 1) / 2) + 1;
+      const sideTxt = mv.side === 1 ? "White" : "Black";
+      if (!ev) {
+        vb.innerHTML = `<b>${moveNo}${mv.side === 1 ? "." : "..."} ${mv.san}</b> (${sideTxt}) — <span style="color:#fbbf24;">Waiting for Base Lv 8 evaluation...</span>`;
+      } else {
+        const rm = ev.rating;
+        const hasAltBest = !!(ev.bestSan && !sameMove(ev.bestMove, ev.playedMove));
+        const bestStr = hasAltBest
+          ? `<div style="margin-top:4px;display:flex;justify-content:space-between;align-items:center;gap:6px;color:#86efac;">
+               <span>Lv 8 Best: <b>${ev.bestSan}</b> (${formatEvalShort(ev.bestScoreWhite)})</span>
+               <button id="bTogglePreBest" class="${reviewShowPreMove ? 'warn' : ''}" style="padding:2px 6px;font-size:10px;" title="Toggle viewing the board right BEFORE this move so you can see Lv 8's Best Move directly on the moving piece">${reviewShowPreMove ? '↩ After Move' : '👁 Pre-Move'}</button>
+             </div>`
+          : `<div style="margin-top:3px;color:#86efac;">Lv 8 Top Choice (${formatEvalShort(ev.bestScoreWhite)})</div>`;
+        vb.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <div><b>${moveNo}${mv.side === 1 ? "." : "..."} ${mv.san}</b> <span class="mv-tag ${rm.cls}" style="margin-left:4px;">${rm.sym} ${rm.label}</span></div>
+            <span style="font-family:monospace;color:#cbd5e1;font-weight:700;">${formatEvalShort(ev.playedScoreWhite)}</span>
+          </div>
+          <div style="color:#cbd5e1;">${rm.reason}</div>
+          ${bestStr}
+          <div style="margin-top:3px;font-size:10px;color:var(--mut);">Depth ${ev.depth} • ${(ev.nodes || 0).toLocaleString()} nodes • ${(ev.elapsedMs / 1000).toFixed(1)}s • Accuracy: ${rm.acc !== null && rm.acc !== undefined ? rm.acc.toFixed(1) + '%' : 'Forced (neutral)'}</div>
+        `;
+        const preBtn = $("bTogglePreBest");
+        if (preBtn) {
+          preBtn.onclick = () => {
+            reviewShowPreMove = !reviewShowPreMove;
+            goToReviewPly(reviewPly, true);
+          };
+        }
+      }
+    }
+    renderSparkline();
+  }
+
+  function replayPositionAtPly(game, targetPly) {
+    const prevPromo = $("promoSel").value;
+    try {
+      setPromoMode(game.promoMode || "fairy");
+      const p = decodeBoard(game.initialCode);
+      const limit = Math.max(0, Math.min(targetPly, game.moves.length));
+      for (let i = 0; i < limit; i++) {
+        p.make(game.moves[i]);
+      }
+      return p;
+    } finally {
+      setPromoMode(prevPromo);
+    }
+  }
+
+  function goToReviewPly(targetPly, keepPreMove = false) {
+    if (!reviewActive || !reviewGame) return;
+    const total = reviewGame.moves.length;
+    reviewPly = Math.max(0, Math.min(total, targetPly));
+    if (!keepPreMove) reviewShowPreMove = false;
+    const displayPly = (reviewShowPreMove && reviewPly > 0) ? (reviewPly - 1) : reviewPly;
+    reviewViewPos = replayPositionAtPly(reviewGame, displayPly);
+    $("revPlyTxt").textContent = reviewShowPreMove && reviewPly > 0
+      ? `Before Ply ${reviewPly} / ${total}`
+      : `Ply ${reviewPly} / ${total}`;
+    const evNow = getReviewEvalForPly(reviewPly);
+    $("evalTxt").textContent = "Lv8 Eval: " + formatEvalShort(evNow);
+    render();
+    renderReviewReportCard();
+  }
+
+  function buildReviewWorkerBlobUrl() {
+    if (typeof Worker === "undefined" || typeof Blob === "undefined") return null;
+    if (reviewWorkerBlobUrl) return reviewWorkerBlobUrl;
+    try {
+      const workerCode = `
+        "use strict";
+        ${createEngineKernel.toString()}
+        const K = createEngineKernel();
+        const eng = new K.SearchEngine();
+        let curJobId = 0;
+        let lastGameSig = "";
+
+        self.onmessage = async (e) => {
+          const msg = e.data;
+          if (!msg) return;
+          if (msg.type === "cancel") {
+            curJobId++;
+            return;
+          }
+          if (msg.type === "analyzeChunk") {
+            const jobId = msg.jobId;
+            curJobId = jobId;
+            const token = { get aborted() { return curJobId !== jobId; } };
+            try {
+              K.setPromoMode(msg.promoMode || "fairy");
+              const p = K.decodeBoard(msg.startCode);
+              const gameSig = (msg.gameId || "") + "_" + (msg.promoMode || "fairy") + "_" + p.n;
+              if (lastGameSig !== gameSig) {
+                eng.tt.clear();
+                lastGameSig = gameSig;
+              }
+              const histMap = new Map(msg.histEntries || []);
+              const moves = msg.moves || [];
+              const startPly = msg.startPly || 0;
+              const totalPlies = msg.totalPlies || moves.length;
+
+              // Pre-capture contiguous chunk snapshots, then analyze in reverse (end -> start) so every ply inherits a warm TT & deeper ply+1 score!
+              const snaps = [];
+              for (let k = 0; k < moves.length; k++) {
+                snaps.push({
+                  ply: startPly + k,
+                  pos: p.clone(),
+                  hist: Array.from(histMap.entries()),
+                  m: moves[k]
+                });
+                p.make(moves[k]);
+                const hk = p.key();
+                histMap.set(hk, (histMap.get(hk) || 0) + 1);
+              }
+
+              let nextBestScoreWhite = (msg.afterBestScoreWhite !== undefined) ? msg.afterBestScoreWhite : null;
+              let nextDepth = msg.afterDepth || 0;
+
+              for (let k = snaps.length - 1; k >= 0; k--) {
+                if (token.aborted) return;
+                const sn = snaps[k];
+                const ply = sn.ply;
+                const res = await eng.analyzePosition(
+                  sn.pos, sn.m, sn.hist,
+                  { level: 8, ms: msg.ms || 22000, profile: msg.profile || "deep", minDepth: msg.minDepth || 8, yieldMs: 0, nextBestScoreWhite, nextDepth },
+                  token,
+                  (prog) => {
+                    if (!token.aborted) {
+                      self.postMessage({ type: "progress", jobId, workerId: msg.workerId, ply, total: totalPlies, ...prog });
+                    }
+                  }
+                );
+                if (token.aborted || !res) return;
+                nextBestScoreWhite = res.bestScoreWhite;
+                nextDepth = res.depth;
+                const rating = K.classifyMove(res, ply);
+                const bestSan = K.formatMoveAlg(sn.pos, res.bestMove, null);
+                const secondSan = res.secondMove ? K.formatMoveAlg(sn.pos, res.secondMove, null) : null;
+                const plyEval = {
+                  ply,
+                  side: sn.pos.t,
+                  bestMove: res.bestMove,
+                  bestSan,
+                  bestScoreMover: res.bestScoreMover,
+                  bestScoreWhite: res.bestScoreWhite,
+                  secondMove: res.secondMove,
+                  secondSan,
+                  secondScoreMover: res.secondScoreMover,
+                  playedMove: res.playedMove,
+                  playedScoreMover: res.playedScoreMover,
+                  playedScoreWhite: res.playedScoreWhite,
+                  depth: res.depth,
+                  nodes: res.nodes,
+                  elapsedMs: res.elapsedMs,
+                  shallowPlayedMover: res.shallowPlayedMover,
+                  forced: !!res.forced,
+                  sacInfo: res.sacInfo,
+                  v33: 1,
+                  rating
+                };
+                self.postMessage({ type: "plyDone", jobId, workerId: msg.workerId, ply, total: totalPlies, eval: plyEval });
+              }
+              if (!token.aborted) self.postMessage({ type: "chunkDone", jobId, workerId: msg.workerId });
+            } catch (err) {
+              self.postMessage({ type: "error", jobId, workerId: msg.workerId, message: err && err.message ? err.message : String(err) });
+            }
+          }
+        };
+      `;
+      const blob = new Blob([workerCode], { type: "text/javascript" });
+      reviewWorkerBlobUrl = URL.createObjectURL(blob);
+      return reviewWorkerBlobUrl;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function stopReviewAnalysis() {
+    reviewJobId++;
+    reviewRunning = false;
+    if (reviewFallbackToken) { reviewFallbackToken.aborted = true; reviewFallbackToken = null; }
+    if (reviewWorkers.length) {
+      for (const w of reviewWorkers) {
+        try { w.terminate(); } catch (_) {}
+      }
+      reviewWorkers = [];
+    }
+    syncReviewButtons();
+  }
+
+  function syncReviewButtons() {
+    const startBtn = $("bRvStart"), stopBtn = $("bRvStop"), stPill = $("rvStatusPill");
+    if (!startBtn || !stopBtn) return;
+    if (reviewRunning) {
+      startBtn.style.display = "none";
+      stopBtn.style.display = "inline-block";
+      const cores = reviewWorkers.length || 1;
+      stPill.textContent = cores > 1 ? `Lv 8 (${cores}× Cores)` : "Lv 8 Analyzing...";
+      stPill.className = "pill warn";
+    } else {
+      startBtn.style.display = "inline-block";
+      stopBtn.style.display = "none";
+      if (reviewGame) {
+        const done = (reviewGame.evals || []).filter(Boolean).length;
+        const total = reviewGame.moves.length;
+        if (done >= total && total > 0) {
+          startBtn.textContent = "✓ Evaluated";
+          stPill.textContent = "Complete";
+          stPill.className = "pill ok";
+        } else if (done > 0) {
+          startBtn.textContent = `▶ Resume Lv 8 (${done}/${total})`;
+          stPill.textContent = "Paused";
+          stPill.className = "pill warn";
+        } else {
+          startBtn.textContent = "▶ Run Lv 8";
+          stPill.textContent = "Ready";
+          stPill.className = "pill";
+        }
+      }
+    }
+  }
+
+  // Cross-Ply Depth-(d+1) Reconciliation (v33 Calibrated):
+  // Keeps Eval Bar & Sparkline smooth across plies WITHOUT ever promoting an unverified fallback move into bestMove
+  // and WITHOUT turning normal 15-50 cp search-depth noise into fake mistakes!
+  function reconcileGameEvals(game) {
+    if (!game || !Array.isArray(game.evals) || !Array.isArray(game.moves)) return false;
+    let changed = false;
+    const total = game.moves.length;
+
+    for (let i = total - 1; i >= 0; i--) {
+      const ev = game.evals[i];
+      if (!ev) continue;
+
+      // Final checkmate ply anchoring
+      const mv = game.moves[i];
+      if (i === total - 1 && mv && mv.san && mv.san.endsWith("#") && Math.abs(ev.playedScoreMover) < MTHR) {
+        ev.playedScoreMover = MATE - 1;
+        ev.playedScoreWhite = ev.side * (MATE - 1);
+        ev.bestScoreMover = MATE - 1;
+        ev.bestScoreWhite = ev.side * (MATE - 1);
+        ev.bestMove = ev.playedMove;
+        ev.rating = classifyMove(ev, i);
+        changed = true;
+        continue;
+      }
+
+      const nextEv = i + 1 < total ? game.evals[i + 1] : null;
+      if (!nextEv) continue;
+
+      // nextEv.bestScoreWhite is evaluated at depth d from pos[i+1], which is depth d+1 from pos[i]
+      const deeperPlayedMover = ev.side * nextEv.bestScoreWhite;
+      const isSameAsBest = sameMove(ev.bestMove, ev.playedMove);
+      const newlyFoundMateAgainst = (deeperPlayedMover < -MTHR && ev.playedScoreMover > -MTHR);
+
+      const sharpRefutationOnBest = !ev.forced && isSameAsBest && (
+        newlyFoundMateAgainst ||
+        (deeperPlayedMover < ev.playedScoreMover - 160 && ev.secondMove && ev.secondScoreMover !== null && ev.secondScoreMover > deeperPlayedMover + 60) ||
+        (deeperPlayedMover < ev.playedScoreMover - 240 && ev.playedScoreMover > -350)
+      );
+
+      if (!isSameAsBest && (newlyFoundMateAgainst || deeperPlayedMover < ev.playedScoreMover - 95) && deeperPlayedMover < ev.bestScoreMover) {
+        // Deeper ply discovered a genuine tactical refutation (>= 0.95 pawns or forced mate) against the suboptimal played move
+        ev.playedScoreMover = deeperPlayedMover;
+        ev.playedScoreWhite = nextEv.bestScoreWhite;
+        ev.rating = classifyMove(ev, i);
+        changed = true;
+      } else if (!isSameAsBest && (nextEv.depth || 0) >= (ev.depth || 0) && deeperPlayedMover > ev.playedScoreMover + 95) {
+        // Deeper ply (d+1) proved the played move is much stronger than ply i's shallower/timed-out Phase-2 score (eliminates false 0.00 V-spikes!)
+        ev.playedScoreMover = deeperPlayedMover;
+        ev.playedScoreWhite = nextEv.bestScoreWhite;
+        if (deeperPlayedMover > ev.bestScoreMover) {
+          ev.bestScoreMover = deeperPlayedMover;
+          ev.bestScoreWhite = nextEv.bestScoreWhite;
+          if (!nextEv.forced) {
+            ev.bestMove = ev.playedMove;
+            ev.bestSan = (mv && mv.san) ? mv.san : ev.bestSan;
+          }
+        }
+        ev.rating = classifyMove(ev, i);
+        changed = true;
+      } else if (sharpRefutationOnBest) {
+        // NEVER rubber-stamp a move as "★ Best" when depth (d+1) uncovers a forced mate or sharp tactical refutation against it!
+        if (ev.secondMove && ev.secondScoreMover !== null && ev.secondScoreMover > deeperPlayedMover + 60) {
+          ev.bestMove = ev.secondMove;
+          ev.bestSan = ev.secondSan || null;
+          ev.bestScoreMover = ev.secondScoreMover;
+          ev.bestScoreWhite = ev.side * ev.secondScoreMover;
+          ev.secondMove = null;
+          ev.secondSan = null;
+          ev.secondScoreMover = null;
+        } else {
+          if (ev.secondScoreMover !== null && ev.secondScoreMover !== undefined && ev.secondScoreMover > deeperPlayedMover && ev.secondScoreMover < ev.bestScoreMover) {
+            ev.bestScoreMover = ev.secondScoreMover;
+            ev.bestScoreWhite = ev.side * ev.secondScoreMover;
+          }
+          ev.bestMove = null;
+          ev.bestSan = null;
+        }
+        ev.playedScoreMover = deeperPlayedMover;
+        ev.playedScoreWhite = nextEv.bestScoreWhite;
+        ev.rating = classifyMove(ev, i);
+        changed = true;
+      } else if (isSameAsBest && Math.abs(deeperPlayedMover - ev.playedScoreMover) >= 25) {
+        // Keep eval bar continuous between ply i and ply i+1 when the engine's top choice was played without refutation
+        ev.playedScoreMover = deeperPlayedMover;
+        ev.playedScoreWhite = nextEv.bestScoreWhite;
+        ev.bestScoreMover = deeperPlayedMover;
+        ev.bestScoreWhite = nextEv.bestScoreWhite;
+        ev.rating = classifyMove(ev, i);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function applyPlyEvalToGame(game, ply, plyEval) {
+    if (!game) return;
+    if (!Array.isArray(game.evals)) game.evals = new Array(game.moves.length).fill(null);
+    game.evals[ply] = plyEval;
+    reconcileGameEvals(game);
+    const sum = computeGameSummary(game.evals);
+    game.accW = sum.accW;
+    game.accB = sum.accB;
+    game.analyzedCount = sum.done;
+    persistSavedGames();
+    renderSavedGamesList();
+    if (reviewActive && reviewGame && reviewGame.id === game.id) {
+      renderReviewReportCard();
+      renderMovesLog(true);
+      if (reviewPly === ply + 1 || (reviewPly === 0 && ply === 0)) {
+        render();
+      }
+    }
+  }
+
+  async function runReviewMainThreadFallback(game, jobId, budgetMs, profile, minDepth) {
+    const token = { aborted: false };
+    reviewFallbackToken = token;
+    const revEng = new SearchEngine();
+    const prevPromo = $("promoSel").value;
+    try {
+      setPromoMode(game.promoMode || "fairy");
+      const p = decodeBoard(game.initialCode);
+      const histMap = new Map();
+      histMap.set(p.key(), 1);
+      const snaps = [];
+      for (let i = 0; i < game.moves.length; i++) {
+        snaps.push({ ply: i, pos: p.clone(), hist: Array.from(histMap.entries()), m: game.moves[i] });
+        p.make(game.moves[i]);
+        const hk = p.key();
+        histMap.set(hk, (histMap.get(hk) || 0) + 1);
+      }
+      for (let i = snaps.length - 1; i >= 0; i--) {
+        if (token.aborted || jobId !== reviewJobId) return;
+        const sn = snaps[i];
+        if (!game.evals[i]) {
+          const nextEv = (i + 1 < game.moves.length && game.evals) ? game.evals[i + 1] : null;
+          const res = await revEng.analyzePosition(
+            sn.pos, sn.m, sn.hist,
+            {
+              level: 8, ms: budgetMs, profile, minDepth, yieldMs: 10,
+              nextBestScoreWhite: nextEv ? nextEv.bestScoreWhite : null,
+              nextDepth: nextEv ? nextEv.depth : 0
+            },
+            token,
+            (prog) => {
+              if (!token.aborted && jobId === reviewJobId) {
+                const doneNow = (game.evals || []).filter(Boolean).length;
+                $("rvProgTxt").innerHTML = `<span>Lv 8 • Ply ${i + 1}/${game.moves.length} (d${prog.depth} • ${(prog.elapsedMs / 1000).toFixed(1)}s)</span><span>${doneNow}/${game.moves.length}</span>`;
+              }
+            }
+          );
+          if (token.aborted || jobId !== reviewJobId || !res) return;
+          const rating = classifyMove(res, i);
+          const bestSan = formatMoveAlg(sn.pos, res.bestMove, null);
+          const secondSan = res.secondMove ? formatMoveAlg(sn.pos, res.secondMove, null) : null;
+          applyPlyEvalToGame(game, i, {
+            ply: i, side: sn.pos.t, bestMove: res.bestMove, bestSan,
+            bestScoreMover: res.bestScoreMover, bestScoreWhite: res.bestScoreWhite,
+            secondMove: res.secondMove, secondSan,
+            secondScoreMover: res.secondScoreMover, playedMove: res.playedMove,
+            playedScoreMover: res.playedScoreMover, playedScoreWhite: res.playedScoreWhite,
+            depth: res.depth, nodes: res.nodes, elapsedMs: res.elapsedMs,
+            shallowPlayedMover: res.shallowPlayedMover, forced: !!res.forced, sacInfo: res.sacInfo, v33: 1, rating
+          });
+        }
+      }
+      if (!token.aborted && jobId === reviewJobId) {
+        reviewRunning = false;
+        syncReviewButtons();
+        renderReviewReportCard();
+      }
+    } finally {
+      setPromoMode(prevPromo);
+    }
+  }
+
+  function buildReviewChunks(game, maxChunkSize) {
+    const prevPromo = $("promoSel").value;
+    const chunks = [];
+    try {
+      setPromoMode(game.promoMode || "fairy");
+      const p = decodeBoard(game.initialCode);
+      const histMap = new Map();
+      histMap.set(p.key(), 1);
+      const moves = game.moves || [];
+      const evals = game.evals || [];
+
+      let cur = null;
+      for (let i = 0; i < moves.length; i++) {
+        if (!evals[i]) {
+          if (!cur || cur.moves.length >= maxChunkSize) {
+            cur = {
+              startPly: i,
+              startCode: encodeBoard(p),
+              histEntries: Array.from(histMap.entries()),
+              moves: []
+            };
+            chunks.push(cur);
+          }
+          cur.moves.push(moves[i]);
+        } else {
+          cur = null;
+        }
+        p.make(moves[i]);
+        const hk = p.key();
+        histMap.set(hk, (histMap.get(hk) || 0) + 1);
+      }
+    } finally {
+      setPromoMode(prevPromo);
+    }
+    return chunks;
+  }
+
+  function startReviewAnalysis(game) {
+    // STRICT POST-GAME GUARD: never analyze while a live match is in progress
+    if (!game || !game.moves || !game.moves.length) return;
+    if (!reviewActive && uiState !== "GAME_OVER") return;
+
+    const alreadyDone = (game.evals || []).filter(Boolean).length >= game.moves.length;
+    if (alreadyDone) { syncReviewButtons(); renderReviewReportCard(); return; }
+
+    stopReviewAnalysis();
+    const jobId = ++reviewJobId;
+    reviewRunning = true;
+    reviewStartTime = performance.now();
+
+    const profile = $("rvSpeedSel").value === "ultra" ? "ultra" : "deep";
+    const budgetMs = profile === "ultra" ? 26000 : 20000;
+    const minDepth = profile === "ultra" ? 9 : 8;
+
+    const workerUrl = buildReviewWorkerBlobUrl();
+    const hw = (typeof navigator !== "undefined" && navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : 4;
+    const pendingCount = game.moves.length - (game.evals || []).filter(Boolean).length;
+    const poolSize = workerUrl ? Math.max(1, Math.min(12, Math.max(2, hw - 1), pendingCount)) : 0;
+
+    if (poolSize > 0) {
+      // Dynamic mini-batches of 1–4 contiguous plies (dispatched end->start) keep each worker's TT warm & maximize reverse-order Phase-2 reuse!
+      const chunkSize = Math.max(1, Math.min(4, Math.ceil(pendingCount / (poolSize * 2))));
+      const queue = buildReviewChunks(game, chunkSize).reverse();
+      let activeWorkers = 0;
+      const workerProg = new Map();
+
+      const updateStatusLine = () => {
+        if (jobId !== reviewJobId || !reviewRunning) return;
+        const doneNow = (game.evals || []).filter(Boolean).length;
+        const elSec = ((performance.now() - reviewStartTime) / 1000).toFixed(0);
+        let maxD = minDepth;
+        for (const v of workerProg.values()) if (v.depth > maxD) maxD = v.depth;
+        $("rvProgTxt").innerHTML = `<span>Lv 8 (${poolSize}× Parallel • d${maxD}+ • ${elSec}s)</span><span>${doneNow} / ${game.moves.length}</span>`;
+      };
+
+      const dispatchNext = (w, wid) => {
+        if (jobId !== reviewJobId) return;
+        if (!queue.length) {
+          activeWorkers--;
+          try { w.terminate(); } catch (_) {}
+          reviewWorkers = reviewWorkers.filter(x => x !== w);
+          if (activeWorkers <= 0 && jobId === reviewJobId) {
+            reviewRunning = false;
+            const totalSec = ((performance.now() - reviewStartTime) / 1000).toFixed(1);
+            syncReviewButtons();
+            renderReviewReportCard();
+            $("rvProgTxt").innerHTML = `<span>Lv 8 Complete in ${totalSec}s (${poolSize}× cores • Saved)</span><span>${game.moves.length} / ${game.moves.length}</span>`;
+          }
+          return;
+        }
+        const chunk = queue.shift();
+        const afterPly = chunk.startPly + chunk.moves.length;
+        const afterEv = (afterPly < game.moves.length && game.evals) ? game.evals[afterPly] : null;
+        w.postMessage({
+          type: "analyzeChunk",
+          jobId,
+          workerId: wid,
+          gameId: game.id || "",
+          promoMode: game.promoMode || "fairy",
+          startCode: chunk.startCode,
+          histEntries: chunk.histEntries,
+          startPly: chunk.startPly,
+          totalPlies: game.moves.length,
+          moves: chunk.moves,
+          afterBestScoreWhite: afterEv ? afterEv.bestScoreWhite : null,
+          afterDepth: afterEv ? afterEv.depth : 0,
+          ms: budgetMs,
+          profile,
+          minDepth
+        });
+      };
+
+      let workerFailed = false;
+      for (let wid = 0; wid < poolSize; wid++) {
+        if (!queue.length) break;
+        const w = new Worker(workerUrl);
+        reviewWorkers.push(w);
+        activeWorkers++;
+        w.onmessage = (e) => {
+          const msg = e.data;
+          if (!msg || msg.jobId !== reviewJobId) return;
+          if (msg.type === "progress") {
+            workerProg.set(wid, msg);
+            updateStatusLine();
+          } else if (msg.type === "plyDone") {
+            applyPlyEvalToGame(game, msg.ply, msg.eval);
+            updateStatusLine();
+          } else if (msg.type === "chunkDone") {
+            dispatchNext(w, wid);
+          } else if (msg.type === "error") {
+            stopReviewAnalysis();
+            $("rvProgTxt").innerHTML = `<span style="color:#fca5a5;">Lv 8 Error: ${msg.message}</span><span>—</span>`;
+          }
+        };
+        w.onerror = () => {
+          if (jobId !== reviewJobId || workerFailed) return;
+          workerFailed = true;
+          for (const wk of reviewWorkers) { try { wk.terminate(); } catch (_) {} }
+          reviewWorkers = [];
+          runReviewMainThreadFallback(game, jobId, budgetMs, profile, minDepth);
+        };
+        dispatchNext(w, wid);
+      }
+      syncReviewButtons();
+      updateStatusLine();
+    } else {
+      syncReviewButtons();
+      runReviewMainThreadFallback(game, jobId, budgetMs, profile, minDepth);
+    }
+  }
+
+  function enterReviewMode(game, autoRunLv8 = false) {
+    if (!game || !game.moves || !game.moves.length) return;
+    cancelSearch();
+    closeModal();
+    stopReviewAnalysis();
+    reviewActive = true;
+    reviewGame = game;
+    sel = null; leg = []; resetUbUI();
+    $("reviewCard").style.display = "block";
+    goToReviewPly(game.moves.length);
+    syncReviewButtons();
+    renderSavedGamesList();
+    if (autoRunLv8 && (game.evals || []).filter(Boolean).length < game.moves.length) {
+      startReviewAnalysis(game);
+    }
+  }
+
+  function exitReviewMode(silent = false) {
+    stopReviewAnalysis();
+    reviewActive = false;
+    reviewGame = null;
+    reviewPly = 0;
+    reviewViewPos = null;
+    $("reviewCard").style.display = "none";
+    $("reviewBanner").style.display = "none";
+    $("replayBar").classList.remove("active");
+    const svg = $("boardArrowSvg"); if (svg) svg.innerHTML = "";
+    renderSavedGamesList();
+    if (!silent) {
+      $("evalTxt").textContent = "Eval: " + formatEvalShort(liveEvalCp);
+      render();
+      syncPill();
+    }
+  }
+
+  function onGameConcluded(reasonTxt) {
+    if (!gameMoves.length) return;
+    const isFairy = gamePresetLabel !== "Standard Chess" || pos.n !== 8 || gamePromoMode === "fairy";
+    const existingIdx = savedGames.findIndex(g => g.id === gameId);
+    const record = {
+      id: gameId || ("g_" + Date.now()),
+      date: new Date().toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+      n: pos.n,
+      preset: gamePresetLabel,
+      variantType: isFairy ? "Fairy" : "Normal",
+      promoMode: gamePromoMode,
+      result: gameResult,
+      endReason: reasonTxt || "Finished",
+      initialCode: gameStartCode,
+      moves: gameMoves.map(m => ({ ...m })),
+      evals: new Array(gameMoves.length).fill(null),
+      accW: null,
+      accB: null,
+      analyzedCount: 0
+    };
+    if (existingIdx >= 0) savedGames[existingIdx] = record;
+    else savedGames.unshift(record);
+    persistSavedGames();
+    renderSavedGamesList();
+    // Automatically open Post-Game Review and launch Base Lv 8 in the background!
+    enterReviewMode(record, true);
+  }
+
+  function renderSavedGamesList() {
+    const box = $("histList");
+    if (!box) return;
+    if (!savedGames.length) {
+      box.innerHTML = `<div style="font-size:11px;color:var(--mut);">Completed games (Normal &amp; Fairy) auto-save here for Lv 8 evaluation.</div>`;
+      return;
+    }
+    box.innerHTML = "";
+    for (const g of savedGames) {
+      const item = document.createElement("div");
+      item.className = "hist-item" + (reviewActive && reviewGame && reviewGame.id === g.id ? " active" : "");
+      const total = g.moves ? g.moves.length : 0;
+      const done = (g.evals || []).filter(Boolean).length;
+      const evBadge = done >= total && total > 0
+        ? `Lv8: W ${g.accW ?? "—"}% / B ${g.accB ?? "—"}%`
+        : (done > 0 ? `Lv8: ${done}/${total}` : "Not evaluated");
+      item.innerHTML = `
+        <div class="hist-meta">
+          <div class="hist-title">${g.preset} (${g.n}×${g.n}) • ${g.result}</div>
+          <div class="hist-sub">${g.date} • ${total} plies • ${evBadge}</div>
+        </div>
+        <div class="hist-acts">
+          <button class="pri bHRev" title="Review game &amp; Lv 8 evaluations">🔍</button>
+          <button class="bHExp" title="Export JSON">💾</button>
+          <button class="err bHDel" title="Delete saved game">🗑</button>
+        </div>
+      `;
+      item.querySelector(".bHRev").onclick = () => {
+        if (uiState === "BOT_THINKING") cancelSearch();
+        if (uiState === "EDITING") {
+          $("bEdit").textContent = "🛠 Edit: OFF"; $("bEdit").className = ""; $("edBox").style.display = "none";
+          uiState = "GAME_OVER";
+        }
+        enterReviewMode(g, false);
+      };
+      item.querySelector(".bHExp").onclick = () => {
+        const blob = new Blob([JSON.stringify(g, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = `fairy-chess-lv8-${g.id}.json`; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+      item.querySelector(".bHDel").onclick = () => {
+        if (reviewActive && reviewGame && reviewGame.id === g.id) exitReviewMode(false);
+        savedGames = savedGames.filter(x => x.id !== g.id);
+        persistSavedGames();
+        renderSavedGamesList();
+      };
+      box.appendChild(item);
+    }
+  }
+
+  // Review & History Event Listeners
+  $("bEndAnalyze").onclick = () => {
+    if (uiState === "EDITING" || uiState === "GAME_OVER" || uiState === "CUTSCENE" || !gameMoves.length) return;
+    cancelSearch();
+    closeModal();
+    uiState = "GAME_OVER";
+    gameResult = "*";
+    resetUbUI();
+    pill("Game Ended — Lv 8 Review", "ok");
+    onGameConcluded("Ended for Analysis");
+  };
+
+  $("bRevFirst").onclick = () => goToReviewPly(0);
+  $("bRevPrev").onclick  = () => goToReviewPly(reviewPly - 1);
+  $("bRevNext").onclick  = () => goToReviewPly(reviewPly + 1);
+  $("bRevLast").onclick  = () => reviewGame && goToReviewPly(reviewGame.moves.length);
+  $("bRevExit").onclick  = () => exitReviewMode(false);
+
+  $("bRvStart").onclick = () => { if (reviewGame) startReviewAnalysis(reviewGame); };
+  $("bRvStop").onclick  = () => stopReviewAnalysis();
+  $("rvSpeedSel").onchange = () => { if (reviewRunning && reviewGame) startReviewAnalysis(reviewGame); };
+  $("bRvReanalyze").onclick = () => {
+    if (!reviewGame) return;
+    stopReviewAnalysis();
+    reviewGame.evals = new Array(reviewGame.moves.length).fill(null);
+    reviewGame.accW = null; reviewGame.accB = null; reviewGame.analyzedCount = 0;
+    persistSavedGames();
+    renderReviewReportCard();
+    renderMovesLog(true);
+    startReviewAnalysis(reviewGame);
+  };
+
+  $("rvSpark").onclick = (e) => {
+    if (!reviewActive || !reviewGame || !reviewGame.moves.length) return;
+    const rect = $("rvSpark").getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / (rect.width || 1)));
+    goToReviewPly(Math.round(frac * reviewGame.moves.length));
+  };
+
+  $("bHistClear").onclick = () => {
+    if (!savedGames.length) return;
+    if (!confirm("Delete all saved game history & evaluations?")) return;
+    if (reviewActive) exitReviewMode(false);
+    savedGames = [];
+    persistSavedGames();
+    renderSavedGamesList();
+  };
+
+  $("bHistImport").onchange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const obj = JSON.parse(String(reader.result || ""));
+        if (!obj || !obj.initialCode || !Array.isArray(obj.moves)) throw new Error("Missing initialCode or moves");
+        replayPositionAtPly(obj, obj.moves.length); // validate board code + full move replay
+        if (!Array.isArray(obj.evals)) obj.evals = new Array(obj.moves.length).fill(null);
+        obj.id = obj.id || ("imp_" + Date.now());
+        savedGames = [obj, ...savedGames.filter(x => x.id !== obj.id)];
+        persistSavedGames();
+        renderSavedGamesList();
+        enterReviewMode(obj, false);
+      } catch (err) {
+        alert("Invalid game JSON: " + err.message);
+      }
+      e.target.value = "";
+    };
+    reader.readAsText(file);
+  };
+
+  /* ==========================================================================
+     7C. FULL SCREEN BOARD MODE (Live Play & Post-Game Review) + DIAGNOSTICS
+     ========================================================================== */
+  let fullScreenMode = false;
+
+  function syncFullScreenUI() {
+    document.body.classList.toggle("fs-mode", fullScreenMode);
+    const hasSkillCard = (
+      ($("ubCard") && $("ubCard").style.display !== "none") ||
+      ($("nwCard") && $("nwCard").style.display !== "none") ||
+      ($("hydCard") && $("hydCard").style.display !== "none") ||
+      ($("dmCard") && $("dmCard").style.display !== "none")
+    );
+    const hasDrawer = fullScreenMode && (reviewActive || hasSkillCard);
+    document.body.classList.toggle("fs-has-drawer", hasDrawer);
+    const btn = $("bFullScreen");
+    if (btn) {
+      btn.textContent = fullScreenMode ? "✕ Exit Full" : "⛶ Full";
+      btn.className = fullScreenMode ? "warn" : "";
+      btn.style.padding = "2px 8px";
+      btn.style.fontSize = "11px";
+    }
+  }
+
+  function setFullScreenMode(enable) {
+    fullScreenMode = !!enable;
+    syncFullScreenUI();
+    try {
+      if (fullScreenMode) {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          const p = document.documentElement.requestFullscreen();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
+      } else {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          const p = document.exitFullscreen();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
+      }
+    } catch (_) {}
+  }
+
+  $("bFullScreen").onclick = () => setFullScreenMode(!fullScreenMode);
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && fullScreenMode) {
+      fullScreenMode = false;
+      syncFullScreenUI();
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (bossCutinSkipFn && (e.key === " " || e.key === "Escape" || e.key === "Enter")) {
+      e.preventDefault();
+      bossCutinSkipFn();
+      return;
+    }
+    if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT" || document.activeElement.tagName === "TEXTAREA")) return;
+    if (e.key === "f" || e.key === "F") {
+      e.preventDefault();
+      setFullScreenMode(!fullScreenMode);
+      return;
+    }
+    if (e.key === "Escape" && fullScreenMode) {
+      e.preventDefault();
+      setFullScreenMode(false);
+      return;
+    }
+    if (!reviewActive || !reviewGame) return;
+    if (e.key === "ArrowLeft")  { e.preventDefault(); goToReviewPly(reviewPly - 1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); goToReviewPly(reviewPly + 1); }
+    else if (e.key === "Home")  { e.preventDefault(); goToReviewPly(0); }
+    else if (e.key === "End")   { e.preventDefault(); goToReviewPly(reviewGame.moves.length); }
+  });
+
+  // Built-in Self-Diagnostics API (run in browser DevTools via window.__runArenaTests())
+  window.__runArenaTests = async () => {
+    const out = [];
+    const check = (name, cond, detail = "") => { out.push({ name, pass: !!cond, detail }); if (!cond) console.error("[FAIL]", name, detail); };
+    // 1. Strict Brilliant check: Bh6 while already up +4.2 with Kxe2 winning must NOT be Brilliant
+    const fakeOverkill = classifyMove({
+      bestMove: { fr: 7, fc: 2, tr: 2, tc: 7 }, playedMove: { fr: 7, fc: 2, tr: 2, tc: 7 },
+      bestScoreMover: 372, secondScoreMover: 365, playedScoreMover: 372, shallowPlayedMover: 370,
+      depth: 8, forced: false, sacInfo: { activeSac: true, passiveSac: false, sacAmt: 330, isQuiet: false }
+    }, 20);
+    check("Overkill sac (already +3.65) is NOT Brilliant", fakeOverkill.key !== "brilliant" && fakeOverkill.key !== "magnificent", fakeOverkill.key);
+    // 2. Hanging a Bishop while up +6.0 must be Mistake, not Good
+    const hangWhileWinning = classifyMove({
+      bestMove: { fr: 7, fc: 4, tr: 6, tc: 4 }, playedMove: { fr: 7, fc: 2, tr: 2, tc: 7 },
+      bestScoreMover: 620, secondScoreMover: 590, playedScoreMover: 300, shallowPlayedMover: 300,
+      depth: 8, forced: false, sacInfo: { activeSac: true, passiveSac: false, sacAmt: 330, isQuiet: false }
+    }, 20);
+    check("Hanging piece while up +6.2 is Mistake/Blunder", hangWhileWinning.key === "mistake" || hangWhileWinning.key === "blunder", hangWhileWinning.key);
+    // 3. True Brilliant sacrifice in equal/slightly better game (+0.3 vs +2.4) MUST be Brilliant
+    const trueBrilliant = classifyMove({
+      bestMove: { fr: 5, fc: 5, tr: 2, tc: 6 }, playedMove: { fr: 5, fc: 5, tr: 2, tc: 6 },
+      bestScoreMover: 240, secondScoreMover: 20, playedScoreMover: 240, shallowPlayedMover: 180,
+      depth: 8, forced: false, sacInfo: { activeSac: true, passiveSac: false, sacAmt: 330, isQuiet: false }
+    }, 18);
+    check("True sound sacrifice (+2.4 vs +0.2) IS Brilliant", trueBrilliant.key === "brilliant", trueBrilliant.key);
+    // 4. Good move NEVER gets 100% accuracy
+    const goodMv = classifyMove({
+      bestMove: { fr: 6, fc: 4, tr: 4, tc: 4 }, playedMove: { fr: 6, fc: 3, tr: 4, tc: 3 },
+      bestScoreMover: 40, secondScoreMover: 35, playedScoreMover: -15, shallowPlayedMover: -15,
+      depth: 8, forced: false, sacInfo: { activeSac: false, passiveSac: false, sacAmt: 0, isQuiet: true }
+    }, 8);
+    check("Good/Standard move accuracy < 92%", goodMv.acc < 92, `${goodMv.key}: ${goodMv.acc}%`);
+    // 5. LIVE ENGINE TEST: Protected Bishop (White Rook on d1 vs Black Bishop on d5 protected by Black Pawn on c6)
+    try {
+      const pProt = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e2,bP,e5/e3,bB,e4/e8/e8/e5,wP,wP,wP/e3,wR,e2,wK,e1:0.0,0.0:0.0,0.0");
+      const rTest = await eng.analyzePosition(pProt, { fr: 7, fc: 3, tr: 3, tc: 3 }, [], { level: 8, ms: 2500, minDepth: 5, yieldMs: 0 });
+      const recommendsRxd5 = rTest && rTest.bestMove && rTest.bestMove.fr === 7 && rTest.bestMove.fc === 3 && rTest.bestMove.tr === 3 && rTest.bestMove.tc === 3;
+      check("Live Engine NEVER recommends Rxd5 into protected Bishop", !recommendsRxd5, recommendsRxd5 ? "BLUNDERED Rxd5!" : `Best=${formatMoveAlg(pProt, rTest.bestMove)}, Rxd5 score=${rTest.playedScoreMover}`);
+      const rCls = rTest ? classifyMove(rTest, 20) : null;
+      check("Rxd5 into protected Bishop is rated Mistake/Blunder", rCls && (rCls.key === "mistake" || rCls.key === "blunder" || rCls.key === "superblunder"), rCls ? rCls.key : "null");
+    } catch (e) { check("Live Protected Bishop test ran", false, e.message); }
+    // 6. FAIRY MECHANIC TEST: Frozen non-pawn material does NOT trigger NMP Zugzwang
+    try {
+      const pFrz = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e8/e8/e3,bC,e4/e3,wR,e4/e8/e4,wK,e3:0.0,0.0:0.0,0.0");
+      check("Frozen Rook excluded from hasNonPawnMat(1)", pFrz.frozen(5, 3) === true && pFrz.hasNonPawnMat(1) === false, `frozen=${pFrz.frozen(5,3)}, hasNPM=${pFrz.hasNonPawnMat(1)}`);
+    } catch (e) { check("Freeze-Lock Zugzwang test ran", false, e.message); }
+    // 7. FAIRY MECHANIC TEST: UB1 & Newton Stationary Special SEE no longer corrupted by -120/-140
+    try {
+      const pUb = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e3,bP,e4/e3,wUB,e4/e8/e8/e8/e4,wK,e3:1.0,0.0:0.0,0.0");
+      const swSee = eng.ev.see(pUb, { fr: 3, fc: 3, tr: 3, tc: 3, sw: 0 });
+      check("UB1 Stationary Sweep hitting Pawn has positive SEE (+100)", swSee >= 100, `see=${swSee}`);
+    } catch (e) { check("UB1 Sweep SEE test ran", false, e.message); }
+    // 8. DOUMA TEST: Fan Movement (3/game, 3-sq sweep) & Charge Decrement / Unmake Restoration
+    try {
+      const pDm = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e2,bP,bP,bP,e3/e8/e3,wDM,e4/e8/e8/e4,wK,e3:0.0,0.0:0.0,0.0:3.3.1.2,3.3.1.2");
+      const fanMv = pDm.legal(false).find(m => m.fr === 4 && m.fc === 3 && m.tr === 3 && m.tc === 3 && m.dfan);
+      check("Douma Fan Movement generated on Queen slide", !!fanMv, fanMv ? "found" : "missing");
+      if (fanMv) {
+        const u = pDm.make(fanMv);
+        check("Douma Fan sweeps 3 enemy pawns & decrements fan 3->2", u.spl.length === 3 && pDm.dm.w.fan === 2, `spl=${u.spl.length}, fan=${pDm.dm.w.fan}`);
+        pDm.unmake(u);
+        check("Douma Fan unmake restores board & fan=3", pDm.dm.w.fan === 3 && pDm.b[2][3] === -P, `fan=${pDm.dm.w.fan}`);
+      }
+    } catch (e) { check("Douma Fan test ran", false, e.message); }
+    // 9. DOUMA TEST: Flash Step (3/game, empty Zebra leap only)
+    try {
+      const pFl = decodeBoard("FC1:w:0:-1:e4,bK,e3/e1,bP,e6/e8/e8/e3,wDM,e4/e8/e8/e4,wK,e3:0.0,0.0:0.0,0.0:3.3.1.2,3.3.1.2");
+      const flMoves = pFl.legal(false).filter(m => m.dfl);
+      const hitsOccupied = flMoves.some(m => m.tr === 1 && m.tc === 1);
+      check("Douma Flash Step leaps to empty Zebra squares & never captures", flMoves.length > 0 && !hitsOccupied, `cnt=${flMoves.length}, hitsOcc=${hitsOccupied}`);
+    } catch (e) { check("Douma Flash Step test ran", false, e.message); }
+    // 10. DOUMA TEST: Ice Lotus Freeze (1/game, Hollow Ring-2 + Unblockable Full Diagonals, 5 turns, skips Royals & adjacent orthogonals)
+    try {
+      const pFr = decodeBoard("FC1:w:0:-1:e7,bQ/bQ,e7/e1,bR,e1,bK,e4/e2,bP,bN,e4/e3,wDM,e4/e8/e8/e4,wK,e3:0.0,0.0:0.0,0.0:3.3.1.2,3.3.1.2");
+      // wDM at (4,3); bQ at (1,0) & (0,7) are dist-3/4 unblockable diagonals behind bR(2,1)/bP(3,2); bN(3,3) is adjacent ortho (hollow -> must NOT freeze!); bK(2,3) is Royal (must NOT freeze!)
+      const frzMv = pFr.legal(false).find(m => m.dfrz);
+      check("Douma Ice Lotus Freeze generated when frz=1", !!frzMv, frzMv ? "found" : "missing");
+      if (frzMv) {
+        const u = pFr.make(frzMv);
+        const okTargets = pFr.frz[2][1] === 5 && pFr.frz[3][2] === 5 && pFr.frz[1][0] === 5 && pFr.frz[0][7] === 5 && pFr.frz[3][3] === 0 && pFr.frz[2][3] === 0 && pFr.dm.w.frz === 0;
+        check("Freeze sets frz=5 on Ring-2 & unblockable full diagonals, skips Royal & hollow ortho", okTargets, `r2=${pFr.frz[2][1]}, d1=${pFr.frz[3][2]}, d3=${pFr.frz[1][0]}, d4=${pFr.frz[0][7]}, ortho=${pFr.frz[3][3]}, k=${pFr.frz[2][3]}`);
+        pFr.unmake(u);
+        check("Freeze unmake restores frz=0 & charge=1", pFr.frz[2][1] === 0 && pFr.frz[0][7] === 0 && pFr.dm.w.frz === 1 && pFr.frzCnt === 0, `frzCnt=${pFr.frzCnt}`);
+      }
+    } catch (e) { check("Douma Freeze test ran", false, e.message); }
+    // 11. DOUMA TEST: Clone Projection (2/game, decrements 2->1->0, permanent range-3 Queen, not in FAIRY_PROMOS)
+    try {
+      const pCl = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e8/e8/e3,wDM,e4/e8/e8/e4,wK,e3:0.0,0.0:0.0,0.0:3.3.1.2,3.3.1.2");
+      const clMv1 = pCl.legal(false).find(m => m.dcl && m.tr === 3 && m.tc === 3);
+      check("Douma Clone Projection available (2/game) & DMC excluded from FAIRY_PROMOS", !!clMv1 && !FAIRY_PROMOS.includes(DMC), clMv1 ? "ok" : "missing");
+      if (clMv1) {
+        pCl.make(clMv1);
+        pCl.t = 1; pCl.rehash();
+        const clMv2 = pCl.legal(false).find(m => m.dcl && m.tr === 3 && m.tc === 4);
+        const dmcMoves = pCl.legal(false).filter(m => m.fr === 3 && m.fc === 3);
+        const maxRange = dmcMoves.reduce((mx, m) => Math.max(mx, Math.abs(m.tr - 3), Math.abs(m.tc - 3)), 0);
+        check("First Clone decrements cl 2->1 & moves as range-3 Queen", pCl.b[3][3] === DMC && pCl.dm.w.cl === 1 && maxRange === 3 && !!clMv2, `maxRange=${maxRange}, cl=${pCl.dm.w.cl}`);
+        if (clMv2) {
+          pCl.make(clMv2);
+          check("Second Clone spawns & decrements cl 1->0", pCl.b[3][4] === DMC && pCl.dm.w.cl === 0, `cl=${pCl.dm.w.cl}`);
+        }
+      }
+    } catch (e) { check("Douma Clone test ran", false, e.message); }
+    // 12. DOUMA TEST: Share Code Round-Trip (#frz=5 + v35 dm charges 3.3.1.2)
+    try {
+      const pRt = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e1,bR#5,e6/e8/e3,wDM,e4/e8/e8/e4,wK,e3:0.0,0.0:0.0,0.0:3.2.0.2,2.3.1.1");
+      const code = encodeBoard(pRt);
+      const pRt2 = decodeBoard(code);
+      check("Share code round-trip preserves #frz=5 and v35 dm charges", pRt2.frz[2][1] === 5 && pRt2.dm.w.fan === 3 && pRt2.dm.w.cl === 2 && pRt2.dm.b.fl === 3 && pRt2.dm.b.cl === 1, code.slice(-30));
+    } catch (e) { check("Douma Share Code test ran", false, e.message); }
+    // 13. v36 REGRESSION: Incremental finishHash() bit-for-bit identical to full rehash()
+    try {
+      const pH = decodeBoard("FC1:w:15:-1:bR,bN,bB,bQ,bK,bB,bN,bR/bP,bP,bP,bP,bP,bP,bP,bP/e8/e8/e8/e8/wP,wP,wP,wP,wP,wP,wP,wP/wR,wN,wB,wQ,wK,wB,wN,wR:0.0,0.0:0.0,0.0");
+      let hashOk = true, checkedMoves = 0;
+      for (const m of pH.legal(false)) {
+        const u = pH.make(m);
+        const incLo = pH.lo, incHi = pH.hi;
+        pH.rehash();
+        if (incLo !== pH.lo || incHi !== pH.hi) { hashOk = false; break; }
+        pH.unmake(u);
+        checkedMoves++;
+      }
+      check("v36 Incremental finishHash() matches full rehash() across all opening moves", hashOk && checkedMoves === 20, `checked=${checkedMoves}`);
+    } catch (e) { check("v36 finishHash test ran", false, e.message); }
+    // 14. v36 REGRESSION: choose() executes cleanly without ReferenceError on Commander board
+    try {
+      const pCh = decodeBoard("FC1:w:0:-1:e3,bBN,bK,e3/e8/e8/e8/e8/e8/e8/e3,wDM,wK,e3:0.0,0.0:1.1,1.1:3.3.1.2,3.3.1.2");
+      const chRes = await eng.choose(pCh, 1, "base");
+      check("v36 choose() runs cleanly with TypedArray TT & Commander parity", !!(chRes && chRes.m), chRes ? `d=${chRes.d}, n=${chRes.n}` : "null");
+    } catch (e) { check("v36 choose() regression test ran", false, e.message); }
+    // 15. v36 REGRESSION: Commander Valuation Parity (UB1 vs Newton vs Douma near 0.00 at move 1)
+    try {
+      const pPar1 = decodeBoard("FC1:w:0:-1:e3,bBN,bK,e3/e8/e8/e8/e8/e8/e8/e3,wDM,wK,e3:0.0,0.0:1.1,1.1:3.3.1.2,3.3.1.2");
+      const pPar2 = decodeBoard("FC1:w:0:-1:e3,bUB,bK,e3/e8/e8/e8/e8/e8/e8/e3,wDM,wK,e3:1.0,1.0:0.0,0.0:3.3.1.2,3.3.1.2");
+      const ev1 = eng.ev.eval(pPar1, MODES.base), ev2 = eng.ev.eval(pPar2, MODES.base);
+      check("v36 Commander start eval parity (|DM-BN|<250 & |DM-UB1|<250)", Math.abs(ev1) < 250 && Math.abs(ev2) < 250, `DMvsBN=${ev1}, DMvsUB1=${ev2}`);
+    } catch (e) { check("v36 Commander parity test ran", false, e.message); }
+    // 16. v36 REGRESSION: Douma Clone keeps ALL 8 adjacent squares at ply=1 (not sliced to 3 NW/N/NE)
+    try {
+      const pCl8 = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e8/e8/e3,wDM,e4/e8/e8/e4,wK,e3:0.0,0.0:0.0,0.0:3.3.1.2,3.3.1.2");
+      const filt1 = eng._filterEffectiveMoves(pCl8, pCl8.pseudo(false), false, 1);
+      const cloneCnt = filt1.filter(m => m.dcl).length;
+      check("v36 Douma Clone keeps all 8 adjacent squares at ply=1", cloneCnt === 8, `cloneCnt=${cloneCnt}`);
+    } catch (e) { check("v36 Douma Clone ply=1 test ran", false, e.message); }
+    // 17. v36 REGRESSION: Douma Fan blocked by Newton Apple Shield does NOT waste a Fan charge
+    try {
+      const pBlk = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e3,bBN,e4/e8/e3,wDM,e4/e8/e8/e4,wK,e3:0.0,0.0:1.1,1.1:3.3.1.2,3.3.1.2");
+      const fanHitBn = pBlk.legal(false).find(m => m.fr === 4 && m.fc === 3 && m.tr === 2 && m.tc === 3 && m.dfan);
+      if (fanHitBn) {
+        const u = pBlk.make(fanHitBn);
+        check("v36 Douma Fan blocked by Newton Apple preserves fan=3", u.appleBlocked && pBlk.bn.b.a === 0 && pBlk.dm.w.fan === 3, `fan=${pBlk.dm.w.fan}, bnA=${pBlk.bn.b.a}`);
+        pBlk.unmake(u);
+      } else { check("v36 Douma Fan vs Newton move found", false, "missing"); }
+    } catch (e) { check("v36 Douma Fan Apple-block test ran", false, e.message); }
+    // 18. v36 REGRESSION: Hanging Hydra stationary spray has negative SEE
+    try {
+      const pHyd = decodeBoard("FC1:w:0:-1:e4,bK,e3/e3,bP,e4/e8/e8/e3,wHY,e2,bR,e1/e8/e8/e4,wK,e3:0.0,0.0:0.0,0.0");
+      const sprayMv = pHyd.legal(false).find(m => m.hb >= 0);
+      const hSee = sprayMv ? eng.ev.see(pHyd, sprayMv) : 0;
+      check("v36 Hanging Hydra spraying only a Pawn gets negative SEE", !!sprayMv && hSee < 0, `see=${hSee}`);
+    } catch (e) { check("v36 Hanging Hydra SEE test ran", false, e.message); }
+    // 19. v36 REGRESSION: Shielded Newton hit by Minotaur splash survives to recapture in SEE
+    try {
+      const pMinBn = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e3,bBN,e4/e8/e3,wMT,e4/e8/e8/e4,wK,e3:0.0,0.0:1.1,1.1");
+      // wMT at (4,3) slides to (3,3), cleaving (2,3) bBN (shielded -> survives & recaptures wMT on (3,3)!)
+      const mSee = eng.ev.see(pMinBn, { fr: 4, fc: 3, tr: 3, tc: 3 });
+      check("v36 Shielded Newton survives Minotaur cleave & recaptures in SEE (< 0)", mSee < 0, `see=${mSee}`);
+    } catch (e) { check("v36 Minotaur vs Shielded Newton SEE test ran", false, e.message); }
+    // 20. v36 REGRESSION: High-advantage Queen/Commander blunder (>+9.00) classified as Blunder/Super Blunder
+    const hiBlunder = classifyMove({
+      bestMove: { fr: 7, fc: 4, tr: 6, tc: 4 }, playedMove: { fr: 7, fc: 3, tr: 3, tc: 3 },
+      bestScoreMover: 1150, secondScoreMover: 1100, playedScoreMover: 180, shallowPlayedMover: 180,
+      depth: 8, forced: false, sacInfo: { activeSac: false, passiveSac: false, sacAmt: 0, isQuiet: false }
+    }, 24);
+    check("v36 Blundering +11.5 -> +1.8 is Super Blunder", hiBlunder.key === "superblunder", `${hiBlunder.key} (effLoss=${hiBlunder.effLoss})`);
+    // 21. v37 BOSS VISUAL FX: White vs Black boss FX render cleanly with unique IDs & non-blocking layers
+    try {
+      const uidBefore = bossFxUid;
+      triggerUb1SamuraiCleave(4, 4, 0, 8, 1, [[3, 4, -P]]);
+      triggerUb1SamuraiCleave(4, 4, 2, 8, -1, [[5, 4, P]]);
+      triggerNewtonGravityDrop(4, 4, 0, [[2, 4, -R]], 8, 1);
+      triggerNewtonGravityDrop(4, 4, 1, [[6, 4, R]], 8, -1);
+      triggerIceLotusBloom(4, 4, 8, 1, [[2, 2]]);
+      triggerIceLotusBloom(4, 4, 8, -1, [[6, 6]]);
+      const uidAfter = bossFxUid;
+      check("v37 Dual-faction Boss FX execute cleanly with unique SVG IDs", uidAfter >= uidBefore + 4 && $("bossFxLayer").children.length > 0 && $("lotusFxLayer").children.length > 0, `uidDelta=${uidAfter - uidBefore}`);
+    } catch (e) { check("v37 Dual-faction Boss FX test ran", false, e.message); }
+    // 22. v40 FULL-SCREEN BOSS VIDEO CUTSCENES (ALL 3 MP4s MUTED) + CUTSCENE ON/OFF TOGGLE
+    try {
+      const assetsOk = B64_DM_FREEZE_MP4.length > 1000000 && B64_NEWTON_MP4.length > 1000000 && B64_UB1_MP4.length > 1000000;
+      const nwSpec = buildNewtonSpec(1, "wipeout", 0, 0, [[2, 4, -R], [1, 4, -P]], "BNe4🍎↑(-2)", pos);
+      playBossMovieCutscene(nwSpec, null);
+      const nwVid = $("bossCutinStage").querySelector(".cine-overlay.nw-w video.cine-hero-video");
+      const nwOk = !!nwVid && nwVid.muted === true && $("bossCutinStage").textContent.includes("NEWTONIAN WIPEOUT") && $("bossCutinStage").textContent.includes("Rook");
+      const ubSpec = buildUb1SweepSpec(-1, 0, -N, [[3, 4, P]], "UBe4🩸↑CW(+1)", pos);
+      playBossMovieCutscene(ubSpec, null);
+      const ubVid = $("bossCutinStage").querySelector(".cine-overlay.ub-b video.cine-hero-video");
+      const ubOk = !!ubVid && ubVid.muted === true && $("bossCutinStage").textContent.includes("EXECUTION SWEEP") && $("bossCutinStage").textContent.includes("Knight");
+      const dmSpec = buildDoumaFreezeSpec(1, [[2, 2]], "DMe4❄️(1)", pos);
+      playBossMovieCutscene(dmSpec, null);
+      const dmVid = $("bossCutinStage").querySelector(".cine-overlay.dm-w
