@@ -1,0 +1,84 @@
+name: Build Fairy Chess Arena APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Verify www/index.html exists
+        run: |
+          if [ ! -f "www/index.html" ]; then
+            echo "ERROR: www/index.html not found! Make sure your HTML file is at www/index.html."
+            exit 1
+          fi
+
+      - name: Install Capacitor & Icon Generator
+        run: npm install
+
+      - name: Create Android Project
+        run: npx cap add android
+
+      - name: Generate App Icon & Splash Screen (from assets/)
+        run: |
+          if [ -d "assets" ]; then
+            if [ ! -f "assets/logo.png" ] && [ ! -f "assets/logo.jpg" ] && [ ! -f "assets/icon.png" ] && [ ! -f "assets/icon-only.png" ]; then
+              FIRST_IMG=$(find assets -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1)
+              if [ -n "$FIRST_IMG" ]; then
+                EXT_LOWER=$(echo "${FIRST_IMG##*.}" | tr '[:upper:]' '[:lower:]')
+                [ "$EXT_LOWER" = "jpeg" ] && EXT_LOWER="jpg"
+                cp "$FIRST_IMG" "assets/logo.$EXT_LOWER"
+              fi
+            fi
+            if [ -f "assets/logo.png" ] || [ -f "assets/logo.jpg" ] || [ -f "assets/icon.png" ] || [ -f "assets/icon-only.png" ]; then
+              echo "Generating Android app icon and splash screen..."
+              npx @capacitor/assets generate --android \
+                --iconBackgroundColor '#0d1117' \
+                --iconBackgroundColorDark '#0d1117' \
+                --splashBackgroundColor '#0d1117' \
+                --splashBackgroundColorDark '#0d1117'
+            else
+              echo "No icon image found in assets/ — using default icon."
+            fi
+          fi
+
+      - name: Sync www into Android
+        run: npx cap sync android
+
+      - name: Enable Large Heap for Lv 8 Engine & Boss Videos
+        run: |
+          sed -i 's/<application/<application android:largeHeap="true"/' android/app/src/main/AndroidManifest.xml
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fairy-Chess-Arena-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          compression-level: 0
