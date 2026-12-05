@@ -1,0 +1,706 @@
+ video.cine-hero-video");
+      const dmOk = !!dmVid && dmVid.muted === true && $("bossCutinStage").textContent.includes("FREEZING CLOUDS");
+      clearBossCutin();
+      const prevCut = cutscenesEnabled;
+      $("bCutsceneToggle").click();
+      const toggledOffOk = (cutscenesEnabled !== prevCut) && $("bCutsceneToggle").textContent.includes(cutscenesEnabled ? "ON" : "OFF");
+      $("bCutsceneToggle").click();
+      const restoredOk = (cutscenesEnabled === prevCut);
+      check("v40 Full-Screen Boss MP4 Cutscenes (Douma/Newton/UB1 muted) & ON/OFF Toggle", assetsOk && nwOk && ubOk && dmOk && toggledOffOk && restoredOk && $("bossCutinStage").children.length === 0, `assets=${assetsOk},nw=${nwOk},ub=${ubOk},dm=${dmOk},tog=${toggledOffOk && restoredOk}`);
+    } catch (e) { check("v40 Full-Screen Boss Video Cutscene test ran", false, e.message); }
+    // 23. v41 UNDYNE THE UNDYING (UD): Rename, Legacy UB Share Code Alias, Spear Launch (2/game, empty ok, kills add meter, FX no cutscene)
+    try {
+      const legacyP = decodeBoard("FC1:w:0:-1:e4,bK,e3/e8/e8/e8/e4,wUB,e3/e8/e8/e4,wK,e3:1.0,1.0:1.1,1.1:3.3.1.2,3.3.1.2");
+      const renameOk = META[UB1].c === "UD" && META[UB1].n === "Undyne the Undying" && legacyP.b[4][4] === UB1 && legacyP.ub.w.sp === 2;
+      const pUd = new Pos(8);
+      pUd.b[7][0] = K; pUd.b[0][7] = -K;
+      pUd.b[4][4] = UB1; pUd.ub.w = { s: 0, p: 400, sp: 2 };
+      pUd.b[1][3] = -R; pUd.b[1][5] = -Q;
+      pUd.rehash();
+      const legUd = pUd.legal(false);
+      const spUp = legUd.find(m => m.usp === 0);
+      const spDnEmpty = legUd.find(m => m.usp === 1);
+      const uSp = pUd.make(spUp);
+      const spearHitOk = pUd.b[1][3] === E && pUd.b[1][5] === E && pUd.ub.w.sp === 1 && pUd.ub.w.s === 1 && pUd.ub.w.p === 0;
+      pUd.unmake(uSp);
+      const unmakeOk = pUd.b[1][3] === -R && pUd.b[1][5] === -Q && pUd.ub.w.sp === 2 && pUd.ub.w.s === 0 && pUd.ub.w.p === 400;
+      triggerUdSpearLaunch(4, 4, 0, 8, 1, [[1, 3, -R], [1, 5, -Q]]);
+      check("v41 Undyne (UD) rename, legacy UB decode, Spear Launch & kill meter recharge", renameOk && !!spUp && !!spDnEmpty && spearHitOk && unmakeOk, `ren=${renameOk},hit=${spearHitOk},unm=${unmakeOk}`);
+    } catch (e) { check("v41 Undyne Spear Launch test ran", false, e.message); }
+    // 24. v41 NEWTON APPLE DROP (2/game, 12 blue squares, 5-sq + cross, enemy non-Royals only, empty square ok)
+    try {
+      const pNw = new Pos(8);
+      pNw.b[7][0] = K; pNw.b[0][7] = -K;
+      pNw.b[4][4] = BN; pNw.bn.w = { s: 1, a: 1, ad: 2 };
+      pNw.b[1][4] = -R; pNw.b[2][3] = Q; pNw.b[2][5] = -N; pNw.b[3][4] = -P;
+      pNw.rehash();
+      const legNw = pNw.legal(false);
+      const dropMoves = legNw.filter(m => m.nad);
+      const dropE6 = dropMoves.find(m => m.tr === 2 && m.tc === 4);
+      const uDr = pNw.make(dropE6);
+      const dropOk = pNw.b[4][4] === BN && pNw.b[1][4] === E && pNw.b[2][5] === E && pNw.b[3][4] === E && pNw.b[2][3] === Q && pNw.bn.w.ad === 1;
+      pNw.unmake(uDr);
+      const dropUnmOk = pNw.b[1][4] === -R && pNw.b[2][5] === -N && pNw.b[3][4] === -P && pNw.bn.w.ad === 2;
+      check("v41 Newton Apple Drop (12 targets, + cross, enemy-only, empty drop ok)", dropMoves.length === 12 && dropOk && dropUnmOk, `cnt=${dropMoves.length},ok=${dropOk},unm=${dropUnmOk}`);
+    } catch (e) { check("v41 Newton Apple Drop test ran", false, e.message); }
+    // 25. v41 NEWTON OUTER RING-3 ALLY SWAP (unlimited, outer ring only, no Wipeout combo, King swap safe)
+    try {
+      const pSw = new Pos(8);
+      pSw.b[7][7] = K; pSw.b[0][0] = -K;
+      pSw.b[4][4] = BN; pSw.b[1][4] = R; pSw.b[2][4] = N;
+      pSw.cas = 3; pSw.rehash();
+      const legSw = pSw.legal(false);
+      const swapMoves = legSw.filter(m => m.nsw);
+      const hasR3Rook = swapMoves.some(m => m.tr === 1 && m.tc === 4 && m.nw === undefined);
+      const hasR3King = swapMoves.some(m => m.tr === 7 && m.tc === 7 && m.nw === undefined);
+      const hasR2Err  = swapMoves.some(m => m.tr === 2 && m.tc === 4);
+      const hasWipeComboErr = legSw.some(m => m.nsw && m.nw >= 0);
+      const swKingMv = swapMoves.find(m => m.tr === 7 && m.tc === 7);
+      const uSw = pSw.make(swKingMv);
+      const kingSwOk = pSw.b[4][4] === K && pSw.b[7][7] === BN && pSw.wk[0] === 4 && pSw.wk[1] === 4 && (pSw.cas & 3) === 0;
+      pSw.unmake(uSw);
+      const kingUnmOk = pSw.b[4][4] === BN && pSw.b[7][7] === K && pSw.wk[0] === 7 && pSw.wk[1] === 7 && pSw.cas === 3;
+      const roundtrip = decodeBoard(encodeBoard(pSw));
+      const codecOk = roundtrip.bn.w.ad === 2 && roundtrip.ub.w.sp === 2;
+      check("v41 Newton Outer Ring-3 Ally Swap (outer ring only, no wipeout, King swap, codec)", hasR3Rook && hasR3King && !hasR2Err && !hasWipeComboErr && kingSwOk && kingUnmOk && codecOk, `r3R=${hasR3Rook},r3K=${hasR3King},noR2=${!hasR2Err},kOk=${kingSwOk && kingUnmOk}`);
+    } catch (e) { check("v41 Newton Ring-3 Swap test ran", false, e.message); }
+    // 26. v42 NEW SPEAR & ASTEROID APPLE DROP SFX + ENHANCED METEOR/CRATER/+CROSS APPLE DROP ANIMATION
+    try {
+      const sfxOk = B64_UD_SPEAR_SFX_OGG.length > 10000 && B64_NW_DROP_SFX_MP3.length > 30000 && typeof playUdSpearSFX === "function" && typeof playNwDropSFX === "function";
+      triggerNewtonAppleDrop(3, 4, 8, 1, [[3, 4, -Q], [2, 4, -R]]);
+      const animOk = !!$("bossFxLayer").querySelector(".nw-apple-meteor")
+        && !!$("bossFxLayer").querySelector(".nw-apple-fall")
+        && !!$("bossFxLayer").querySelector(".nw-apple-cross")
+        && !!$("bossFxLayer").querySelector(".nw-apple-victim")
+        && !!$("lotusFxLayer").querySelector(".nw-apple-crater")
+        && !!$("lotusFxLayer").querySelector(".nw-apple-shock");
+      check("v42 Spear OGG + Asteroid Drop MP3 SFX & Enhanced Apple Drop Meteor Animation", sfxOk && animOk, `sfx=${sfxOk},anim=${animOk}`);
+    } catch (e) { check("v42 SFX & Enhanced Apple Drop test ran", false, e.message); }
+    // 27. v43 COMMANDERS 27 PTS (2700), ALIGNED PIN FIX, CHARGE-COST SEE, & APPLE SHATTER IMAGE CUTSCENE
+    try {
+      const ptsOk = PIECE_VAL[UB1] === 2700 && PIECE_VAL[BN] === 2700 && PIECE_VAL[DM] === 2700
+        && META[UB1].v === 2700 && META[BN].v === 2700 && META[DM].v === 2700;
+      const evTest = new Evaluator();
+      const pStart = new Pos(8);
+      pStart.b[7][4] = K; pStart.b[0][4] = -K;
+      pStart.b[7][3] = UB1; pStart.b[7][2] = BN; pStart.b[7][1] = DM;
+      pStart.rehash();
+      const effOk = evTest.effVal(pStart, UB1, 1) === 2700 && evTest.effVal(pStart, BN, 1) === 2700 && evTest.effVal(pStart, DM, 1) === 2700;
+      // Pin collinearity bug regression test: King e1(7,4), pinned piece d2(6,3), knight target c4(4,2) MUST NOT be collinear!
+      const pinOk = !evTest._alignedWithPin(7, 4, 6, 3, 4, 2) && evTest._alignedWithPin(7, 4, 6, 3, 4, 1);
+      // Charge-cost SEE tests: suicide Douma Clone < 0, Douma Freeze while attacked by orthogonal Rook < 0, single-pawn Spear/Drop < 0
+      const pDm = new Pos(8);
+      pDm.b[7][0] = K; pDm.b[0][7] = -K; pDm.b[4][4] = DM; pDm.b[4][0] = -R; pDm.b[3][3] = -P; pDm.rehash();
+      const seeFrzHang = evTest.see(pDm, { fr: 4, fc: 4, tr: 4, tc: 4, dfrz: 1 });
+      const seeSuicideClone = evTest.see(pDm, { fr: 4, fc: 4, tr: 4, tc: 3, dcl: 1 });
+      const pSp = new Pos(8);
+      pSp.b[7][0] = K; pSp.b[0][7] = -K; pSp.b[4][4] = UB1; pSp.b[1][3] = -P; pSp.b[4][3] = BN; pSp.b[2][3] = -P; pSp.rehash();
+      const seePawnSpear = evTest.see(pSp, { fr: 4, fc: 4, tr: 4, tc: 4, usp: 0 });
+      const seePawnDrop  = evTest.see(pSp, { fr: 4, fc: 3, tr: 2, tc: 3, nad: 1 });
+      // Apple Shatter cutscene uses embedded shattered apple JPEG (image) while Wipeout stays video
+      const apSpec = buildNewtonSpec(1, "apple", -1, 0, [], "QxBN", pos);
+      const wpSpec = buildNewtonSpec(1, "wipeout", 0, 0, [], "BNe4🍎↑", pos);
+      const cutOk = apSpec.mediaType === "image" && apSpec.isAppleShatter === true && B64_NW_APPLE_SHATTER_JPG.length > 100000 && wpSpec.mediaType === "video";
+      check("v43 27pt Commanders, Pin Fix, Charge-Cost SEE & Apple Shatter Image Cutscene",
+        ptsOk && effOk && pinOk && seeFrzHang < -500 && seeSuicideClone < -300 && seePawnSpear < 0 && seePawnDrop < 0 && cutOk,
+        `pts=${ptsOk},eff=${effOk},pin=${pinOk},frz=${seeFrzHang},cl=${seeSuicideClone},sp=${seePawnSpear},dr=${seePawnDrop},cut=${cutOk}`);
+    } catch (e) { check("v43 Commander & Engine Fix test ran", false, e.message); }
+    // 28. v44 EXACT RING-3 SWAP SAFETY, INDEPENDENT AREA THREAT MASKING FIX, 3-TIER OPP-AREA, & NORMAL-PIECE DISCIPLINE
+    try {
+      const ev44 = new Evaluator();
+      // A) _scoreBnSwap MUST detect when Newton was the sole defender of the ally it swaps with (no self-defense illusion!)
+      const pSwBug = new Pos(8);
+      pSwBug.b[7][7] = K; pSwBug.b[0][7] = -K;
+      pSwBug.b[4][4] = BN; pSwBug.bn.w = { s: 1, a: 0, ad: 0 }; // unshielded Newton at e4 (effVal=1980)
+      pSwBug.b[1][4] = P;  // allied Pawn at e7 (Ring-3 up), defended ONLY by Newton on e4!
+      pSwBug.b[1][0] = -Q; // enemy Queen on a7 attacking e7!
+      pSwBug.rehash();
+      ev44.fillPinned(pSwBug, 1, ev44.wPinArr); ev44.fillPinned(pSwBug, -1, ev44.bPinArr);
+      const swSc = ev44._scoreBnSwap(pSwBug, { fr: 4, fc: 4, tr: 1, tc: 4, nsw: 1 }, 1, [0, 7]);
+      const swapNoIllusionOk = swSc <= -1900 && pSwBug.b[4][4] === BN && pSwBug.b[1][4] === P;
+      // B) Area threat MUST NOT be masked when a piece is guarded against a higher-value direct attacker!
+      const pMask = new Pos(8);
+      pMask.b[7][7] = K; pMask.b[0][7] = -K;
+      pMask.b[4][4] = R; pMask.b[5][3] = P; // White Rook at e4 (500) defended by Pawn at d3
+      pMask.b[4][1] = -BN; pMask.bn.b = { s: 1, a: 0, ad: 2 }; // Unshielded Black Newton (2320 > 500) on b4 threatening Wipeout along rank 4!
+      pMask.rehash();
+      ev44.eval(pMask, MODES.base);
+      const areaUnmaskedOk = ev44.lastHadThreat === true;
+      // C) 3-tier _fillImmediateAreaThreats marks empty Wipeout square as 3 (toAttacked) while empty Apple Drop square is 1 (not 2!)
+      const arr44 = new Uint8Array(MAX_SQ);
+      ev44._fillImmediateAreaThreats(pMask, -1, arr44);
+      const tier3EmptyWipe = arr44[4 * 8 + 3] === 3; // d4 empty on Newton's Wipeout ray
+      const tier1EmptyDrop = arr44[2 * 8 + 1] === 1; // b6 empty in Newton's Apple Drop zone (not 2!)
+      check("v44 Exact Ring-3 Swap Safety, Unmasked Area Threats & 3-Tier OppArea",
+        swapNoIllusionOk && areaUnmaskedOk && tier3EmptyWipe && tier1EmptyDrop,
+        `sw=${swSc},unmask=${areaUnmaskedOk},t3=${tier3EmptyWipe},t1=${tier1EmptyDrop}`);
+    } catch (e) { check("v44 Engine Precision test ran", false, e.message); }
+    // 29. v45 ASYMMETRIC PIN COLLINEARITY, SACRIFICIAL MATE-IN-2, KING-SAVING RING-3 SWAP, & LV8 MATE-BLUNDER RECONCILE GUARD
+    try {
+      const ev45 = new Evaluator();
+      // A) Asymmetric _alignedWithPin (kr !== kc): e1(7,4) -> e2(6,4) -> e3(5,4) aligned; e1(7,4) -> e2(6,4) -> d2(6,3) NOT aligned
+      const pinAsymOk = ev45._alignedWithPin(7, 4, 6, 4, 5, 4)
+        && !ev45._alignedWithPin(7, 4, 6, 4, 6, 3)
+        && ev45._alignedWithPin(7, 4, 6, 3, 5, 2)
+        && !ev45._alignedWithPin(7, 4, 6, 3, 4, 2);
+      // B) True Unique Sacrificial Mate-in-2 (negative-SEE Queen sac 1. Qxh7+! Kxh7 2. Rh3#):
+      // White: Kh1(7,7), Qh5(3,7), Rd3(5,3), Pf5(3,5) [covers g6!], Pg2(6,6), Pf2(6,5); Black: Kh8(0,7), Rg8(0,6), Pf7(1,5), Pg7(1,6), Ph7(1,7)
+      const pSacM2 = new Pos(8);
+      pSacM2.b[7][7] = K; pSacM2.b[3][7] = Q; pSacM2.b[5][3] = R; pSacM2.b[3][5] = P; pSacM2.b[6][6] = P; pSacM2.b[6][5] = P;
+      pSacM2.b[0][7] = -K; pSacM2.b[0][6] = -R; pSacM2.b[1][5] = -P; pSacM2.b[1][6] = -P; pSacM2.b[1][7] = -P;
+      pSacM2.t = 1; pSacM2.rehash();
+      const eng45 = new SearchEngine();
+      const rSac = await eng45.choose(pSacM2, 4, "base");
+      const sacMateOk = !!(rSac && rSac.m && rSac.m.fr === 3 && rSac.m.fc === 7 && rSac.m.tr === 1 && rSac.m.tc === 7 && rSac.sc > MTHR);
+      // C) King-saving Ring-3 swap scored positively & retained at interior ply=2
+      const pKSwap = new Pos(8);
+      pKSwap.b[7][4] = K; pKSwap.b[0][0] = -K;
+      pKSwap.b[4][4] = BN; pKSwap.bn.w = { s: 1, a: 1, ad: 2 };
+      pKSwap.b[7][0] = -R; // Rook attacking White King on e1 (check!)
+      pKSwap.t = 1; pKSwap.rehash();
+      ev45.fillPinned(pKSwap, 1, ev45.wPinArr); ev45.fillPinned(pKSwap, -1, ev45.bPinArr);
+      const kSwapMove = { fr: 4, fc: 4, tr: 7, tc: 4, nsw: 1 };
+      const kSwapSc = ev45._scoreBnSwap(pKSwap, kSwapMove, 1, [0, 0]);
+      const keptInterior = eng45._filterEffectiveMoves(pKSwap, [kSwapMove], false, 2, 0);
+      const kSwapOk = kSwapSc > 400 && keptInterior.some(x => x.nsw && x.tr === 7 && x.tc === 4);
+      // D) reconcileGameEvals MUST NOT stamp a ply as "best" when ply+1 uncovers forced mate against the played move
+      const mockM1 = { fr: 6, fc: 5, tr: 5, tc: 5 }, mockAlt = { fr: 6, fc: 4, tr: 4, tc: 4 };
+      const mockGameA = {
+        moves: [{ ...mockM1, san: "f2-f3" }, { fr: 0, fc: 3, tr: 4, tc: 7, san: "Qd8-h4+" }],
+        evals: [
+          { ply: 0, side: 1, bestMove: mockM1, bestSan: "f2-f3", bestScoreMover: 20, bestScoreWhite: 20, secondMove: mockAlt, secondSan: "e2-e4", secondScoreMover: 15, playedMove: mockM1, playedScoreMover: 20, playedScoreWhite: 20, depth: 8, forced: false, rating: null },
+          { ply: 1, side: -1, bestMove: { fr: 0, fc: 3, tr: 4, tc: 7 }, bestScoreMover: MATE - 3, bestScoreWhite: -(MATE - 3), playedMove: { fr: 0, fc: 3, tr: 4, tc: 7 }, playedScoreMover: MATE - 3, playedScoreWhite: -(MATE - 3), depth: 8, forced: false, rating: null }
+        ]
+      };
+      reconcileGameEvals(mockGameA);
+      const recAOk = mockGameA.evals[0].rating && mockGameA.evals[0].rating.key === "superblunder" && sameMove(mockGameA.evals[0].bestMove, mockAlt);
+      const mockGameB = {
+        moves: [{ ...mockM1, san: "f2-f3" }, { fr: 0, fc: 3, tr: 4, tc: 7, san: "Qd8-h4+" }],
+        evals: [
+          { ply: 0, side: 1, bestMove: mockM1, bestSan: "f2-f3", bestScoreMover: 20, bestScoreWhite: 20, secondMove: null, secondSan: null, secondScoreMover: null, playedMove: mockM1, playedScoreMover: 20, playedScoreWhite: 20, depth: 8, forced: false, rating: null },
+          { ply: 1, side: -1, bestMove: { fr: 0, fc: 3, tr: 4, tc: 7 }, bestScoreMover: MATE - 3, bestScoreWhite: -(MATE - 3), playedMove: { fr: 0, fc: 3, tr: 4, tc: 7 }, playedScoreMover: MATE - 3, playedScoreWhite: -(MATE - 3), depth: 8, forced: false, rating: null }
+        ]
+      };
+      reconcileGameEvals(mockGameB);
+      const recBOk = mockGameB.evals[0].rating && mockGameB.evals[0].rating.key === "superblunder" && mockGameB.evals[0].bestMove === null;
+      // E) Boxed-King RFP Mate-Safety: White up Q+R with Ka1 boxed behind a2/b2 vs Re8 MUST flag lastKingDangerW & lastBackRankW
+      const pRfpBox = new Pos(8);
+      pRfpBox.b[7][0] = K; pRfpBox.b[6][0] = P; pRfpBox.b[6][1] = P; pRfpBox.b[5][0] = P; pRfpBox.b[5][1] = P;
+      pRfpBox.b[1][6] = R; pRfpBox.b[1][7] = Q; pRfpBox.b[0][6] = -K; pRfpBox.b[0][4] = -R;
+      pRfpBox.t = 1; pRfpBox.rehash();
+      ev45.eval(pRfpBox, MODES.base);
+      const rfpBoxOk = ev45.lastKingDangerW === true && ev45.lastBackRankW === true;
+      check("v46 Pin Fix, Unique Sac M2, King-Saving Swap, Boxed-King RFP Safety & Lv8 Mate Guard",
+        pinAsymOk && sacMateOk && kSwapOk && recAOk && recBOk && rfpBoxOk,
+        `pin=${pinAsymOk},sacM2=${sacMateOk},kSw=${kSwapOk}(${kSwapSc}),recA=${recAOk},recB=${recBOk},rfpBox=${rfpBoxOk}`);
+    } catch (e) { check("v45 Tactical & Lv8 Review Fix test ran", false, e.message); }
+
+    // 30) v47 Decoupled Fairy Search, Newton, Chrono-Dragon & Cross-Piece Regression Suite
+    try {
+      const ev47 = new Evaluator(), se47 = new SearchEngine();
+      // T1: Retaliatory BN Apple Drop while attacked must have positive rawSee & survive _filterEffectiveMoves
+      const pT1 = new Pos(8);
+      pT1.b[7][4] = K; pT1.b[0][4] = -K; pT1.b[4][4] = BN; pT1.bn.w = { s: 0, a: 0, ad: 2 };
+      pT1.b[1][4] = -R; pT1.b[2][2] = -Q; pT1.b[2][3] = -R; pT1.t = 1; pT1.rehash();
+      const mDropT1 = { fr: 4, fc: 4, tr: 2, tc: 2, nad: 1 };
+      ev47.see(pT1, mDropT1);
+      const t1RawOk = ev47.lastRawSee >= 1400;
+      const t1Kept = se47._filterEffectiveMoves(pT1, pT1.legal(), false, 0).some(m => sameMove(m, mDropT1));
+
+      // T2/T3/R4: Retaliatory BKG Blast, HYD Spray, SHG Grab & WCH Curse rawSee > 0 while caster is attacked
+      const pT2 = new Pos(8); pT2.b[7][0] = K; pT2.b[0][7] = -K; pT2.b[2][4] = -BKG; pT2.b[2][1] = R; pT2.b[5][4] = R; pT2.b[5][3] = P; pT2.t = -1; pT2.rehash();
+      ev47.see(pT2, { fr: 2, fc: 4, tr: 4, tc: 4, bl: 1 });
+      const t2Ok = ev47.lastRawSee >= 600;
+      const pT3 = new Pos(8); pT3.b[7][0] = K; pT3.b[0][7] = -K; pT3.b[2][4] = -HYD; pT3.b[2][1] = R; pT3.b[5][4] = Q; pT3.t = -1; pT3.rehash();
+      ev47.see(pT3, { fr: 2, fc: 4, tr: 2, tc: 4, hb: 4 });
+      const t3Ok = ev47.lastRawSee >= 600;
+      const pR4 = new Pos(8); pR4.b[7][0] = K; pR4.b[0][7] = -K; pR4.b[4][4] = -SHG; pR4.b[4][0] = R; pR4.b[1][5] = WIZ; pR4.t = -1; pR4.rehash();
+      ev47.see(pR4, { fr: 4, fc: 4, tr: 1, tc: 5, gr: 1 });
+      const r4Ok = ev47.lastRawSee >= 600;
+
+      // T5: Shield-pop secondAtt respects BN_APPLES 4-diagonal freeze (no false +420 bonus!)
+      const pT5 = new Pos(8); pT5.b[7][0] = K; pT5.b[0][7] = -K; pT5.b[4][4] = -BN; pT5.bn.b = { s: 0, a: 1, ad: 0 };
+      pT5.b[6][3] = N; pT5.b[3][3] = B; pT5.t = 1; pT5.rehash();
+      const t5See = ev47.see(pT5, { fr: 6, fc: 3, tr: 4, tc: 4 });
+      const t5Ok = t5See <= 190;
+
+      // T6: Shielded BN self-pop dive into defended Pawn retains positive rawSee
+      const pT6 = new Pos(8); pT6.b[7][0] = K; pT6.b[0][7] = -K; pT6.b[4][4] = P; pT6.b[5][3] = P; pT6.b[3][5] = Q;
+      pT6.b[4][7] = -BN; pT6.bn.b = { s: 0, a: 1, ad: 0 }; pT6.t = -1; pT6.rehash();
+      ev47.see(pT6, { fr: 4, fc: 7, tr: 4, tc: 4 });
+      const t6Ok = ev47.lastRawSee > 0;
+
+      // T7: BN Move+Wipeout against enemy shielded BN uses blocked origin (m.fr, m.fc) in _filterEffectiveMoves
+      const pT7 = new Pos(8); pT7.b[7][0] = K; pT7.b[0][7] = -K; pT7.b[4][4] = BN; pT7.bn.w = { s: 1, a: 1, ad: 0 };
+      pT7.b[4][1] = -BN; pT7.bn.b = { s: 0, a: 1, ad: 0 }; pT7.b[1][4] = -Q; pT7.t = 1; pT7.rehash();
+      const mT7 = { fr: 4, fc: 4, tr: 4, tc: 1, nw: 0 };
+      const t7Ok = se47._filterEffectiveMoves(pT7, pT7.legal(), false, 0).some(m => sameMove(m, mT7));
+
+      // T8/R6: CDR & DEK Thaw-on-Departure detection via Pos.att(..., igR, igC)
+      const pT8 = new Pos(8); pT8.b[7][0] = K; pT8.b[0][7] = -K; pT8.b[4][4] = CDR; pT8.b[4][5] = -R; pT8.b[3][1] = -R; pT8.t = 1; pT8.rehash();
+      const t8Ok = pT8.att(4, 2, -1, 4, 4) === true;
+      const pR6 = new Pos(8); pR6.b[7][0] = K; pR6.b[0][7] = -K; pR6.b[4][4] = DEK; pR6.b[3][3] = -R; pR6.t = 1; pR6.rehash();
+      const r6Ok = pR6.att(3, 4, -1, 4, 4) === true;
+
+      // T9/T10/R5: CDR multi-splash rawSee > 1000 & CDR/MIN/SAM/SAL recapture splash in see()
+      const pT9 = new Pos(8); pT9.b[7][7] = K; pT9.b[0][7] = -K; pT9.b[4][4] = CDR; pT9.b[1][2] = -Q; pT9.b[2][1] = -R; pT9.b[0][2] = -R; pT9.b[4][0] = -R; pT9.t = 1; pT9.rehash();
+      ev47.see(pT9, { fr: 4, fc: 4, tr: 2, tc: 2 });
+      const t9Ok = ev47.lastRawSee >= 1200;
+      const pT10 = new Pos(8); pT10.b[7][0] = K; pT10.b[0][7] = -K; pT10.b[4][5] = N; pT10.b[2][4] = -R; pT10.b[0][4] = -CDR; pT10.b[3][4] = Q; pT10.t = 1; pT10.rehash();
+      const t10See = ev47.see(pT10, { fr: 4, fc: 5, tr: 2, tc: 4 });
+      const t10Ok = t10See <= -700;
+
+      // T11/T12/R8/R10: Frozen+Attacked Q eval, Attack-Boxed King, Discovered Check via Apple Drop, Passive Time-Stop guard
+      const pT11 = new Pos(8); pT11.b[7][0] = K; pT11.b[0][7] = -K; pT11.b[4][4] = Q; pT11.b[4][5] = -CDR; pT11.b[0][4] = -R; pT11.b[7][7] = R; pT11.b[7][6] = Q; pT11.t = 1; pT11.rehash();
+      const pT11NoQ = pT11.clone(); pT11NoQ.b[4][4] = E; pT11NoQ.rehash();
+      const t11Gap = ev47.eval(pT11, MODES.base) - ev47.eval(pT11NoQ, MODES.base);
+      const t11Ok = t11Gap <= 300;
+      const pT12 = new Pos(8); pT12.b[7][7] = K; pT12.b[0][0] = -K; pT12.b[6][0] = -Q; pT12.b[7][1] = -R; pT12.b[0][2] = Q; pT12.b[0][3] = R; pT12.t = 1; pT12.rehash();
+      ev47.eval(pT12, MODES.base);
+      const t12Ok = ev47.lastKingDangerW === true && ev47.lastBackRankW === true;
+      const pR8 = new Pos(8); pR8.b[7][0] = K; pR8.b[0][4] = -K; pR8.b[1][4] = -R; pR8.b[7][4] = R; pR8.b[3][2] = BN; pR8.bn.w = { s: 0, a: 0, ad: 1 }; pR8.t = 1; pR8.rehash();
+      const r8Ok = se47._isCheckCand(pR8, { fr: 3, fc: 2, tr: 1, tc: 4, nad: 1 }, [0, 4]) === true;
+      const r10Ok = pT11.hasAnyPassiveFreeze() === true;
+
+      check("v47 Decoupled Fairy Search (Newton, Chrono-Dragon, Retaliatory AoE, Thaw & Guards)",
+        t1RawOk && t1Kept && t2Ok && t3Ok && r4Ok && t5Ok && t6Ok && t7Ok && t8Ok && r6Ok && t9Ok && t10Ok && t11Ok && t12Ok && r8Ok && r10Ok,
+        `T1=${t1RawOk&&t1Kept},T2=${t2Ok},T3=${t3Ok},R4=${r4Ok},T5=${t5Ok}(${t5See}),T6=${t6Ok},T7=${t7Ok},T8=${t8Ok},R6=${r6Ok},T9=${t9Ok},T10=${t10Ok}(${t10See}),T11=${t11Ok}(${t11Gap}),T12=${t12Ok},R8=${r8Ok},R10=${r10Ok}`);
+    } catch (e) { check("v47 Decoupled Fairy Search test ran", false, e.message); }
+
+    // 31) v49 Florentino (FLR) Instant F1→F2→F3→Origin Dance, Self-Decay Unmake, Offense SEE & Defense Suite
+    try {
+      const ev49 = new Evaluator(), se49 = new SearchEngine();
+      // A) Single F1 kill (empty P1/F2/P2) -> MUST dash instantly to F2 (c3) and stay on F2! + self-decay unmake integrity
+      const pF1 = new Pos(8);
+      pF1.b[7][7] = K; pF1.b[0][7] = -K; pF1.b[4][4] = FLR; pF1.dec[4][4] = 1; pF1.b[2][4] = -P; pF1.t = 1; pF1.rehash();
+      const k1 = pF1.key();
+      const pl1 = pF1.flrDancePlan(4, 4, 1, 0);
+      const u1 = pF1.make({ fr: 4, fc: 4, tr: 2, tc: 4, flr: 0 });
+      const f1DecOk = pl1 && pl1.stepsDone === 2 && !pl1.returned && pl1.endR === 5 && pl1.endC === 2 && pF1.b[5][2] === E && u1.decayed.length === 1;
+      pF1.unmake(u1);
+      const f1Ok = f1DecOk && pF1.b[4][4] === FLR && pF1.dec[4][4] === 1 && pF1.b[2][4] === -P && pF1.key() === k1;
+
+      // B) F1 kill -> F2 direct capture (empty P2) -> MUST dash to F3 (g3) and stay on F3!
+      const pF2 = new Pos(8);
+      pF2.b[7][7] = K; pF2.b[0][7] = -K; pF2.b[4][4] = FLR; pF2.b[2][4] = -P; pF2.b[5][2] = -N; pF2.t = 1; pF2.rehash();
+      const pl2 = pF2.flrDancePlan(4, 4, 1, 0);
+      const f2Ok = pl2 && pl2.stepsDone === 3 && !pl2.returned && pl2.endR === 5 && pl2.endC === 6 && pl2.kills.length === 2;
+
+      // C) F1 + F2 + F3 captures -> completes 1 loop & returns to original square (e4)! + Royal Immunity check
+      const pF3 = pF2.clone(); pF3.b[5][6] = -R; pF3.rehash();
+      const k3 = pF3.key();
+      const pl3 = pF3.flrDancePlan(4, 4, 1, 0);
+      const u3 = pF3.make({ fr: 4, fc: 4, tr: 2, tc: 4, flr: 0 });
+      const f3MakeOk = pF3.b[4][4] === FLR && pF3.b[2][4] === E && pF3.b[5][2] === E && pF3.b[5][6] === E;
+      pF3.unmake(u3);
+      const f3Ok = pl3 && pl3.returned && pl3.endR === 4 && pl3.endC === 4 && pl3.kills.length === 3 && f3MakeOk && pF3.key() === k3;
+      const pRoy = new Pos(8); pRoy.b[7][0] = K; pRoy.b[4][4] = FLR; pRoy.b[2][4] = -P; pRoy.b[1][4] = -K; pRoy.b[1][3] = Q; pRoy.t = 1; pRoy.rehash();
+      const plRoy = pRoy.flrDancePlan(4, 4, 1, 0);
+      const royalOk = plRoy && plRoy.kills.length === 1 && plRoy.endR === 5 && plRoy.endC === 2 && !pRoy.att(1, 4, 1);
+
+      // D) Hit-and-Run vs Landing-Trap SEE: defended F1 + safe F2 sees +100, undefended F1 + Rook-guarded F2 sees <= -700!
+      const pHitRun = new Pos(8); pHitRun.b[7][0] = K; pHitRun.b[0][0] = -K; pHitRun.b[4][4] = FLR; pHitRun.b[2][4] = -P; pHitRun.b[0][4] = -R; pHitRun.t = 1; pHitRun.rehash();
+      const hitRunSee = ev49.see(pHitRun, { fr: 4, fc: 4, tr: 2, tc: 4, flr: 0 });
+      const pTrap = new Pos(8); pTrap.b[7][0] = K; pTrap.b[0][0] = -K; pTrap.b[4][4] = FLR; pTrap.b[2][4] = -P; pTrap.b[0][2] = -R; pTrap.t = 1; pTrap.rehash();
+      const trapSee = ev49.see(pTrap, { fr: 4, fc: 4, tr: 2, tc: 4, flr: 0 });
+      const offOk = hitRunSee >= 100 && trapSee <= -700;
+
+      // E) Defense: Black FLR on e4 with White Pawn on e6 (F1) & White Queen on c3 (F2) -> level 3 area threat + search saves Q!
+      const pDef = new Pos(8); pDef.b[7][7] = K; pDef.b[0][7] = -K; pDef.b[4][4] = -FLR; pDef.b[2][4] = P; pDef.b[5][2] = Q; pDef.t = 1; pDef.rehash();
+      const areaD = new Uint8Array(64);
+      ev49._fillImmediateAreaThreats(pDef, -1, areaD);
+      const defAreaOk = areaD[5 * 8 + 2] === 3 && areaD[2 * 8 + 4] === 3;
+      const defSearch = await se49.choose(pDef, 2, "base");
+      const defMoveOk = defSearch && defSearch.m && ((defSearch.m.fr === 5 && defSearch.m.fc === 2) || (defSearch.m.fr === 2 && defSearch.m.fc === 4));
+
+      // F) Share Code round-trip with FLR
+      const rtCode = encodeBoard(pF3);
+      const rtPos = decodeBoard(rtCode);
+      const codeOk = rtPos.b[4][4] === FLR && rtPos.key() === pF3.key();
+
+      check("v49 Florentino (FLR) Instant F1→F2→F3 Dance, Hit-and-Run/Trap SEE, Defense & Share Code",
+        f1Ok && f2Ok && f3Ok && royalOk && offOk && defAreaOk && defMoveOk && codeOk,
+        `F1=${f1Ok},F2=${f2Ok},F3=${f3Ok},roy=${royalOk},off=${offOk}(${hitRunSee}/${trapSee}),defA=${defAreaOk},defM=${defMoveOk},code=${codeOk}`);
+    } catch (e) { check("v49 Florentino test ran", false, e.message); }
+
+    // 32) v50.1 Ice Dragon (IDR) SEE Freeze-Recapture, Eval Potential, Area Threats, QSearch Quiet Freezes & Heavy King Danger
+    try {
+      const ev50 = new Evaluator(), se50 = new SearchEngine();
+      // A) SEE: White IDR (idrMode=0 -> flips to Rook + on move!) captures Pawn on e4 defended ONLY by Black Rook on e8 -> Rook gets frozen so SEE >= 100!
+      const pIdrSee = new Pos(8);
+      pIdrSee.b[7][0] = K; pIdrSee.b[0][0] = -K;
+      pIdrSee.b[5][4] = IDR; pIdrSee.idrMode[5][4] = 0;
+      pIdrSee.b[4][4] = -P; pIdrSee.b[0][4] = -R;
+      pIdrSee.t = 1; pIdrSee.rehash();
+      const idrSeeVal = ev50.see(pIdrSee, { fr: 5, fc: 4, tr: 4, tc: 4 });
+      const seeFrzOk = idrSeeVal >= 100;
+
+      // B) Area Threats + Heavy King Danger + Eval Potential
+      const pIdrArea = new Pos(8);
+      pIdrArea.b[7][7] = K; pIdrArea.b[6][7] = P; pIdrArea.b[6][6] = P; pIdrArea.b[5][7] = P; pIdrArea.b[5][6] = P;
+      pIdrArea.b[0][0] = -K; pIdrArea.b[4][4] = -IDR; pIdrArea.idrMode[4][4] = 0;
+      pIdrArea.b[3][2] = Q;
+      pIdrArea.t = 1; pIdrArea.rehash();
+      const a50 = new Uint8Array(64);
+      ev50._fillImmediateAreaThreats(pIdrArea, -1, a50);
+      ev50.eval(pIdrArea, MODES.base);
+      const areaHeavyOk = a50[3 * 8 + 2] === 2 && ev50.lastBackRankW === true && ev50.lastKingDangerW === true;
+
+      // C) QSearch Quiet Freeze Trap Generation: White IDR on e3 (idrMode=0 -> next Rook +) can quietly step to e4 to freeze Black Queen on a4 safely
+      const pIdrQ = new Pos(8);
+      pIdrQ.b[7][7] = K; pIdrQ.b[0][7] = -K;
+      pIdrQ.b[5][4] = IDR; pIdrQ.idrMode[5][4] = 0;
+      pIdrQ.b[4][0] = -Q;
+      pIdrQ.t = 1; pIdrQ.rehash();
+      se50.ev.fillPinned(pIdrQ, 1, se50.ev.wPinArr); se50.ev.fillPinned(pIdrQ, -1, se50.ev.bPinArr);
+      const qTraps = [];
+      se50._genTargetedFreezeTraps(pIdrQ, qTraps);
+      const qTrapOk = qTraps.length > 0 && qTraps.some(m => m.fr === 5 && m.fc === 4 && m.tr === 4 && m.tc === 4 && m._frzTrap);
+
+      // 33) v51 Chancellor (CHC), Archbishop (ARB), Amazon (AMZ) pmask2, Move Gen, Pins, Eval & Share Code
+      const p51 = new Pos(8);
+      p51.b[7][4] = K; p51.b[0][4] = -K;
+      p51.b[4][4] = CHC; p51.b[4][1] = ARB; p51.b[6][4] = AMZ;
+      p51.b[2][5] = -R; p51.b[2][3] = -B; p51.b[1][4] = -Q;
+      p51.t = 1; p51.rehash();
+      const chcKnightAtt = p51.att(2, 5, 1);
+      const arbDiagAtt   = p51.att(2, 3, 1);
+      const amzMaskOk    = (p51.pmask2 & M2_NJ_ATT) !== 0 && (p51.pmask2 & M2_OD_SLD) !== 0 && p51.att(1, 4, 1);
+      const pinArr51 = new Uint8Array(64);
+      ev50.fillPinned(p51, -1, pinArr51);
+      const amzPinOk = pinArr51[1 * 8 + 4] === 1;
+      const rt51 = decodeBoard(encodeBoard(p51));
+      const rt51Ok = rt51.b[4][4] === CHC && rt51.b[4][1] === ARB && rt51.b[6][4] === AMZ && rt51.key() === p51.key();
+      check("v51 Chancellor (CHC), Archbishop (ARB), Amazon (AMZ) pmask2, Attacks, Pins & Share Code",
+        chcKnightAtt && arbDiagAtt && amzMaskOk && amzPinOk && rt51Ok,
+        `chc=${chcKnightAtt},arb=${arbDiagAtt},amz=${amzMaskOk},pin=${amzPinOk},code=${rt51Ok}`);
+
+      check("v50.1 Ice Dragon (IDR) SEE Frozen-Recapture, Area Threats, QSearch Quiet Freeze & Heavy King Danger",
+        seeFrzOk && areaHeavyOk && qTrapOk,
+        `see=${idrSeeVal},areaHeavy=${areaHeavyOk},qTraps=${qTraps.length}`);
+    } catch (e) { check("v50.1 Ice Dragon test ran", false, e.message); }
+
+    // 34) v52 Mad Chemist (MCH), Clean Centipawn Scale & Normal/Fairy Engine Blindness Fixes
+    try {
+      const ev52 = new Evaluator(), se52 = new SearchEngine();
+      // A) MCH pre-move Bomb (1 target) destroys & flips mcMode 0->1, next move throws 8-turn Ice & flips 1->0, unmake & share code round-trip
+      const pMc = new Pos(8);
+      pMc.b[7][0] = K; pMc.b[0][7] = -K; pMc.b[4][4] = MCH; pMc.b[2][5] = -R; pMc.b[2][3] = -B; pMc.t = 1; pMc.rehash();
+      const kMc0 = pMc.key();
+      const uMc1 = pMc.make({ fr: 4, fc: 4, tr: 4, tc: 3, mcr: 2, mcc: 5 });
+      const bombOk = pMc.b[2][5] === E && pMc.b[4][3] === MCH && pMc.mcMode[4][3] === 1 && uMc1.mcHit && uMc1.mcHit[2] === 0;
+      const rtMc = decodeBoard(encodeBoard(pMc));
+      const codeMcOk = rtMc.b[4][3] === MCH && rtMc.mcMode[4][3] === 1 && rtMc.key() === pMc.key();
+      pMc.t = 1; pMc.rehash();
+      const uMc2 = pMc.make({ fr: 4, fc: 3, tr: 4, tc: 4, mcr: 2, mcc: 3 });
+      const iceOk = pMc.b[2][3] === -B && pMc.frz[2][3] === 8 && pMc.mcMode[4][4] === 0 && uMc2.mcHit && uMc2.mcHit[2] === 1;
+      const rtIce = decodeBoard(encodeBoard(pMc));
+      const iceCodeOk = rtIce.frz[2][3] === 8;
+      pMc.unmake(uMc2); pMc.unmake(uMc1);
+      const unmMcOk = pMc.b[4][4] === MCH && pMc.b[2][5] === -R && pMc.mcMode[4][4] === 0 && pMc.key() === kMc0;
+
+      // B) MCH SEE & multi-target EV & M2_AREA_PIECES area threat
+      const mcSeeVal = ev52.see(pMc, { fr: 4, fc: 4, tr: 4, tc: 3 });
+      const mcMultiEv = se52._mcMultiEv(pMc, { fr: 4, fc: 4, tr: 4, tc: 3 });
+      const mcArea = new Uint8Array(64);
+      ev52._fillImmediateAreaThreats(pMc, 1, mcArea);
+      const mcEngineOk = mcSeeVal >= 400 && mcMultiEv >= 400 && mcArea[2 * 8 + 5] === 3;
+
+      // C) Normal-move defended-square ordering (Knight to f3 defended by g2, attacked only by Black Q on h5 must NOT be penalized to 55000)
+      const pOrd = new Pos(8);
+      pOrd.b[7][4] = K; pOrd.b[0][4] = -K; pOrd.b[7][6] = N; pOrd.b[6][6] = P; pOrd.b[3][7] = -Q; pOrd.t = 1; pOrd.rehash();
+      const ordSc = se52.scoreM(pOrd, { fr: 7, fc: 6, tr: 5, tc: 5 }, null, 1, null, false, false, null);
+      const ordOk = ordSc >= 100000;
+
+      // D) Normal-move quiet-check horizon generator in qsearch (White Rook on a1 quietly checking Black King on h8 via a8)
+      const pQc = new Pos(8);
+      pQc.b[7][4] = K; pQc.b[0][7] = -K; pQc.b[1][7] = -P; pQc.b[1][6] = -P; pQc.b[7][0] = R; pQc.t = 1; pQc.rehash();
+      const qcList = [];
+      se52._genQuietChecks(pQc, qcList);
+      const qcOk = qcList.some(m => m.fr === 7 && m.fc === 0 && m.tr === 0 && m.tc === 0 && m._qchk);
+
+      // E) CKG +350 cp eval bonus over K
+      const pK = new Pos(8); pK.b[7][4] = K; pK.b[0][4] = -K; pK.t = 1; pK.rehash();
+      const pCK = new Pos(8); pCK.b[7][4] = CKG; pCK.b[0][4] = -K; pCK.t = 1; pCK.rehash();
+      const ckgGap = ev52.eval(pCK, MODES.base) - ev52.eval(pK, MODES.base);
+      const ckgOk = ckgGap >= 300;
+
+      check("v52 Mad Chemist (MCH), Clean CP Scale & Normal/Fairy Blindness Fixes",
+        bombOk && codeMcOk && iceOk && iceCodeOk && unmMcOk && mcEngineOk && ordOk && qcOk && ckgOk,
+        `bomb=${bombOk},ice=${iceOk},code=${codeMcOk&&iceCodeOk},unm=${unmMcOk},eng=${mcEngineOk}(${mcSeeVal}/${mcMultiEv}),ord=${ordOk}(${ordSc}),qc=${qcOk},ckg=+${ckgGap}`);
+    } catch (e) { check("v52 Mad Chemist & Engine Fixes test ran", false, e.message); }
+
+    console.table(out);
+    return out;
+  };
+
+  loadSavedGames();
+  /* ==========================================================================
+     8. OFFLINE EMBEDDED COMMANDER BOSS SOUNDTRACKS & SKILL SFX (Lazy Blob URLs)
+     ========================================================================== */
+  const B64_UB1_MP3 = "./audio/ub1_theme.mp3";
+  const B64_NEWTON_MP3 = "./audio/newton_theme.mp3";
+  const B64_SWORD_SFX_MP3 = "./audio/sword_sfx.mp3";
+  const B64_BURST_SFX_MP3 = "./audio/burst_sfx.mp3";
+  const B64_DOUMA_MP3 = "./audio/douma_theme.mp3";
+  const B64_DM_FREEZE_SFX_MP3 = "./audio/dm_freeze_sfx.mp3";
+  const B64_DM_FAN_SFX_MP3 = "./audio/dm_fan_sfx.mp3";
+  const B64_DM_SPAWN_SFX_MP3 = "./audio/dm_spawn_sfx.mp3";
+  const B64_DM_FLASH_SFX_MP3 = "./audio/dm_flash_sfx.mp3";
+  const B64_UD_SPEAR_SFX_OGG = "./audio/ud_spear_sfx.ogg";
+  const B64_NW_DROP_SFX_MP3 = "./audio/nw_drop_sfx.mp3";
+
+  const B64_DM_FREEZE_MP4 = "./video/dm_freeze.mp4";
+  const B64_NEWTON_MP4 = "./video/newton_ult.mp4";
+  const B64_UB1_MP4 = "./video/ub1_ult.mp4";
+  const B64_NW_APPLE_SHATTER_JPG = "./img/nw_apple_shatter.jpg";
+
+  const blobUrlCache = {};
+  const blobPromiseCache = {};
+  function getMediaBlobUrlAsync(key, b64Str, mimeType = "audio/mpeg") {
+    if (blobUrlCache[key]) return Promise.resolve(blobUrlCache[key]);
+    if (blobPromiseCache[key]) return blobPromiseCache[key];
+    const srcUrl = (b64Str.startsWith("./") || b64Str.startsWith("http") || b64Str.startsWith("blob:"))
+      ? b64Str
+      : (`data:${mimeType};base64,` + b64Str);
+    blobPromiseCache[key] = fetch(srcUrl)
+      .then(res => res.blob())
+      .then(blob => {
+        const url = URL.createObjectURL(blob);
+        blobUrlCache[key] = url;
+        return url;
+      })
+      .catch(() => {
+        const bin = atob(b64Str);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+        blobUrlCache[key] = url;
+        return url;
+      });
+    return blobPromiseCache[key];
+  }
+  function getAudioBlobUrlAsync(key, b64Str) {
+    return getMediaBlobUrlAsync(key, b64Str, "audio/mpeg");
+  }
+
+  let soundConsent = false;
+  let bossMusicPlaying = false;
+  let activeBossTrackKey = null;
+  let bossVolume = 0.65;
+  let customAudioUrl = null;
+  let audioLoadSeq = 0;
+
+  const bossAudioEl = new Audio();
+  bossAudioEl.loop = true;
+  bossAudioEl.preload = "none";
+  bossAudioEl.volume = bossVolume;
+
+  function playSwordSlashSFX() {
+    if (!soundConsent) return;
+    getAudioBlobUrlAsync("sw_sfx", B64_SWORD_SFX_MP3).then(url => {
+      if (!soundConsent) return;
+      const sfx = new Audio(url);
+      sfx.volume = Math.min(1, Math.max(0.25, bossVolume * 1.15));
+      const p = sfx.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }).catch(() => {});
+  }
+
+  function playBurstSFX() {
+    if (!soundConsent) return;
+    getAudioBlobUrlAsync("br_sfx", B64_BURST_SFX_MP3).then(url => {
+      if (!soundConsent) return;
+      const sfx = new Audio(url);
+      sfx.volume = Math.min(1, Math.max(0.25, bossVolume * 1.15));
+      const p = sfx.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }).catch(() => {});
+  }
+
+  function _playNamedSFX(cacheKey, b64Str, boost = 1.15, mimeType = "audio/mpeg", fallbackFn = null) {
+    if (!soundConsent) return;
+    getMediaBlobUrlAsync(cacheKey, b64Str, mimeType).then(url => {
+      if (!soundConsent) return;
+      const sfx = new Audio(url);
+      sfx.volume = Math.min(1, Math.max(0.25, bossVolume * boost));
+      const p = sfx.play();
+      if (p && typeof p.catch === "function") {
+        p.catch(() => { if (typeof fallbackFn === "function") fallbackFn(); });
+      }
+    }).catch(() => { if (typeof fallbackFn === "function") fallbackFn(); });
+  }
+  function playDmFreezeSFX() { _playNamedSFX("dm_frz_sfx", B64_DM_FREEZE_SFX_MP3, 1.20); }
+  function playDmFanSFX()    { _playNamedSFX("dm_fan_sfx", B64_DM_FAN_SFX_MP3,    1.15); }
+  function playDmSpawnSFX()  { _playNamedSFX("dm_spn_sfx", B64_DM_SPAWN_SFX_MP3,  1.15); }
+  function playDmFlashSFX()  { _playNamedSFX("dm_fl_sfx",  B64_DM_FLASH_SFX_MP3,  1.15); }
+  function playUdSpearSFX()  { _playNamedSFX("ud_sp_sfx",  B64_UD_SPEAR_SFX_OGG,  1.18, "audio/ogg", playSwordSlashSFX); }
+  function playNwDropSFX()   { _playNamedSFX("nw_drp_sfx", B64_NW_DROP_SFX_MP3,   1.22, "audio/mpeg"); }
+
+  // White takes priority if 2 different Commander bosses are on the field
+  function getActiveBossCommander() {
+    if (!pos || !pos.b) return null;
+    const n = pos.n;
+    let blackCmd = null;
+    for (let r = 0; r < n; r++) {
+      const row = pos.b[r];
+      for (let c = 0; c < n; c++) {
+        const v = row[c];
+        if (!v) continue;
+        const a = Math.abs(v);
+        if (a === UB1 || a === BN || a === DM) {
+          if (v > 0) return a;
+          if (!blackCmd) blackCmd = a;
+        }
+      }
+    }
+    return blackCmd;
+  }
+
+  function startBossAudio(cmdType) {
+    const desiredKey = customAudioUrl ? "custom" : (cmdType === BN ? "bn" : (cmdType === DM ? "dm" : "ub1"));
+    const seq = ++audioLoadSeq;
+    bossMusicPlaying = true;
+    bossAudioEl.volume = bossVolume;
+    if (desiredKey === "bn") $("bossTrackLbl").textContent = "🎵 The Filibuster Invasion (Newton)";
+    else if (desiredKey === "dm") $("bossTrackLbl").textContent = "🎵 Douma Theme (Upper Moon 2)";
+    else if (desiredKey === "ub1") $("bossTrackLbl").textContent = "🎵 Battle Against a True Hero";
+
+    if (activeBossTrackKey === desiredKey && bossAudioEl.src) {
+      const p = bossAudioEl.play();
+      if (p && typeof p.catch === "function") p.catch(() => { bossMusicPlaying = false; updateSoundButtonUI(); });
+      return;
+    }
+
+    activeBossTrackKey = desiredKey;
+    const urlPromise = desiredKey === "custom"
+      ? Promise.resolve(customAudioUrl)
+      : (desiredKey === "bn"
+          ? getAudioBlobUrlAsync("bn_mp3", B64_NEWTON_MP3)
+          : (desiredKey === "dm"
+              ? getAudioBlobUrlAsync("dm_mp3", B64_DOUMA_MP3)
+              : getAudioBlobUrlAsync("ub1_mp3", B64_UB1_MP3)));
+
+    urlPromise.then(url => {
+      if (seq !== audioLoadSeq || !soundConsent || uiState === "GAME_OVER" || reviewActive || getActiveBossCommander() === null) return;
+      bossAudioEl.src = url;
+      bossAudioEl.volume = bossVolume;
+      const p = bossAudioEl.play();
+      if (p && typeof p.catch === "function") {
+        p.catch(() => { bossMusicPlaying = false; updateSoundButtonUI(); });
+      }
+      updateSoundButtonUI();
+    }).catch(() => {
+      if (seq === audioLoadSeq) { bossMusicPlaying = false; updateSoundButtonUI(); }
+    });
+  }
+
+  function stopBossAudio() {
+    audioLoadSeq++;
+    bossMusicPlaying = false;
+    try {
+      bossAudioEl.pause();
+      bossAudioEl.currentTime = 0;
+    } catch (_) {}
+  }
+
+  function updateSoundButtonUI() {
+    const btn = $("bSoundToggle");
+    if (!btn) return;
+    if (!soundConsent) {
+      btn.textContent = "🔇 Sound OFF";
+      btn.className = "";
+    } else if (bossMusicPlaying) {
+      btn.textContent = activeBossTrackKey === "bn" ? "🔊 Newton Theme"
+                      : (activeBossTrackKey === "dm" ? "🔊 Douma Theme" : "🔊 Undyne Theme");
+      btn.className = "boss";
+    } else {
+      btn.textContent = "🔊 Sound ON";
+      btn.className = "ok";
+    }
+  }
+
+  function syncBossMusic() {
+    const bar = $("bossAudioBar");
+    const activeCmd = getActiveBossCommander();
+    const shouldPlay = soundConsent && activeCmd !== null && uiState !== "GAME_OVER" && !reviewActive;
+    if (bar) bar.classList.toggle("active", shouldPlay);
+
+    if (shouldPlay) {
+      const desiredKey = customAudioUrl ? "custom" : (activeCmd === BN ? "bn" : (activeCmd === DM ? "dm" : "ub1"));
+      if (!bossMusicPlaying || bossAudioEl.paused || activeBossTrackKey !== desiredKey) {
+        startBossAudio(activeCmd);
+      }
+    } else if (bossMusicPlaying) {
+      stopBossAudio();
+    }
+    updateSoundButtonUI();
+  }
+
+  function enterArenaWithAudioChoice(allow) {
+    soundConsent = !!allow;
+    $("audioConsentScreen").style.display = "none";
+    $("mainApp").style.display = "grid";
+    if (soundConsent) {
+      getAudioBlobUrlAsync("sw_sfx", B64_SWORD_SFX_MP3);
+      getAudioBlobUrlAsync("br_sfx", B64_BURST_SFX_MP3);
+      getAudioBlobUrlAsync("dm_frz_sfx", B64_DM_FREEZE_SFX_MP3);
+      getAudioBlobUrlAsync("dm_fan_sfx", B64_DM_FAN_SFX_MP3);
+      getAudioBlobUrlAsync("dm_spn_sfx", B64_DM_SPAWN_SFX_MP3);
+      getAudioBlobUrlAsync("dm_fl_sfx",  B64_DM_FLASH_SFX_MP3);
+      getMediaBlobUrlAsync("ud_sp_sfx",  B64_UD_SPEAR_SFX_OGG, "audio/ogg");
+      getMediaBlobUrlAsync("nw_drp_sfx", B64_NW_DROP_SFX_MP3,  "audio/mpeg");
+    }
+    syncCutsceneButtonUI();
+    prewarmBossVideos();
+    updateSoundButtonUI();
+    syncBossMusic();
+    render();
+  }
+
+  $("bConsentYes").onclick = () => enterArenaWithAudioChoice(true);
+  $("bConsentNo").onclick  = () => enterArenaWithAudioChoice(false);
+  $("bSoundToggle").onclick = () => {
+    soundConsent = !soundConsent;
+    syncBossMusic();
+  };
+  $("bCutsceneToggle").onclick = () => {
+    cutscenesEnabled = !cutscenesEnabled;
+    try { localStorage.setItem(CUTSCENE_PREF_KEY, cutscenesEnabled ? "1" : "0"); } catch (_) {}
+    syncCutsceneButtonUI();
+    if (cutscenesEnabled) prewarmBossVideos();
+  };
+  syncCutsceneButtonUI();
+
+  $("bossVolSlider").oninput = e => {
+    bossVolume = Math.max(0, Math.min(1, (+e.target.value || 0) / 100));
+    $("bossVolTxt").textContent = `${Math.round(bossVolume * 100)}%`;
+    bossAudioEl.volume = bossVolume;
+  };
+
+  $("bossAudioFile").onchange = e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (customAudioUrl) URL.revokeObjectURL(customAudioUrl);
+    customAudioUrl = URL.createObjectURL(file);
+    activeBossTrackKey = "custom";
+    bossAudioEl.src = customAudioUrl;
+    bossAudioEl.loop = true;
+    bossAudioEl.volume = bossVolume;
+    $("bossTrackLbl").textContent = `🎵 ${file.name}`;
+    if (soundConsent && getActiveBossCommander() !== null && uiState !== "GAME_OVER") {
+      bossMusicPlaying = true;
+      bossAudioEl.play().catch(() => {});
+      updateSoundButtonUI();
+    }
+  };
+
+  load("std", 8);
+} catch (err) {
+  document.getElementById("pill").textContent = "Error: " + err.message;
+  document.getElementById("pill").className = "pill err";
+}
+});
+</script>
+</body>
+</html>

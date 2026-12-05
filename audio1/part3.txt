@@ -1,0 +1,2256 @@
+DM))) !== 0;
+      const hasHeavySpec = ((p.pmask & M_HEAVY_SPEC) !== 0) || ((p.pmask2 & M2_HEAVY_SPEC) !== 0);
+      let staticEv = -INF;
+      let hadThreat = false;
+      let ownKingDangerNode = false;
+      if (!isPv && !chk && ply > 0 && p.decCnt === 0 && p.frzCnt === 0 && Math.abs(be) < MTHR) {
+        const passiveFrz = p.hasAnyPassiveFreeze();
+        staticEv = s * this.ev.eval(p, this.modeCfg);
+        hadThreat = this.ev.lastHadThreat;
+        const ownKingDanger = (s === 1 ? this.ev.lastKingDangerW : this.ev.lastKingDangerB);
+        ownKingDangerNode = ownKingDanger;
+        const ownBackRank   = (s === 1 ? this.ev.lastBackRankW   : this.ev.lastBackRankB);
+        // Reverse Futility Pruning — disabled against Commanders, fairy threat pieces, threats, passive Time-Stop, or attack-boxed Kings!
+        if (!oppHasCmd && !hasHeavySpec && !hadThreat && !ownKingDanger && !ownBackRank && !passiveFrz && d <= 2) {
+          const rfpMargin = 175 * d;
+          if (staticEv - rfpMargin >= be) return { val: staticEv, rep: false };
+        }
+        // Null-Move Pruning (NMP) — capped at R=2, disabled under King-zone danger, passive Time-Stop, or near mate bounds, with verification at d>=6
+        const minNmpD = oppHasCmd ? 4 : 3;
+        const nmpMargin = oppHasCmd ? 260 : 0;
+        if (d >= minNmpD && !nullPrev && !hadThreat && !ownKingDanger && !passiveFrz && Math.abs(be) < MTHR - 200 && staticEv >= be + nmpMargin && p.hasNonPawnMat(s)) {
+          const prevEp = p.makeNull();
+          const nm = this.ab(p, d - 3, -be, -be + 1, ply + 1, path, cfg, chkExt, null, true);
+          p.unmakeNull(prevEp);
+          if (this.abort) return { val: 0, rep: false };
+          if (-nm.val >= be && -nm.val < MTHR) {
+            if (d < 6) return { val: be, rep: false };
+            const ver = this.ab(p, d - 4, be - 1, be, ply, path, cfg, chkExt, prevMove, true);
+            if (this.abort) return { val: 0, rep: false };
+            if (ver.val >= be && ver.val < MTHR) return { val: be, rep: false };
+          }
+        }
+      }
+
+      let mvs = p.pseudo(false);
+      if (!chk) {
+        mvs = this._filterEffectiveMoves(p, mvs, false, ply, 0);
+      }
+      const hasAreaP = ((p.pmask & M_AREA_PIECES) !== 0) || ((p.pmask2 & M2_AREA_PIECES) !== 0);
+      const oppArea = (hasAreaP && ply < 64) ? this.plyArea[ply] : null;
+      if (oppArea) this.ev._fillImmediateAreaThreats(p, -s, oppArea);
+      this._orderMoves(p, mvs, ttm, ply, prevMove, false, !chk, oppArea);
+
+      const k0 = this.kil[ply]?.[0], k1 = this.kil[ply]?.[1];
+      const futMargin = hasHeavySpec ? 380 : 190;
+      const oppK = p.findK(-s);
+
+      let best = -INF, bm = null, anyRep = false, legalCnt = 0, searchedCnt = 0;
+      const sideIdx = s === 1 ? 0 : 1;
+
+      for (let i = 0; i < mvs.length; i++) {
+        const m = mvs[i], a = Math.abs(p.b[m.fr][m.fc]);
+        const tac = this._isTactical(p, m);
+        const mvSee = m._see || 0;
+        const isKiller = sameMove(m, k0) || sameMove(m, k1);
+        const isEscape = !tac && !!m._esc;
+        const hasAuraMove = getFreezeOffsets(a) !== null || a === IDR || (a === BN && p.bnSide(s).a === 0);
+        const isFairyMove = SPEC_PIECES.has(a) || a === SNP || a === SUP || a === SPD;
+        const nearPromo = (a === P && !m.pr && (s === 1 ? m.tr <= 2 : m.tr >= n - 3));
+        const quietThreat = !tac && !isFairyMove && this._quietNormalThreat(p, m, a, s, oppK);
+        const mcEv = a === MCH ? this._mcMultiEv(p, m) : 0;
+
+        // Skip hashing until legality & pruning checks pass!
+        const u = p.make(m, true);
+        if (p.inChk(s)) { p.unmake(u); continue; }
+        const gchk = p.inChk(-s);
+
+        // Futility pruning on late quiet non-checking moves at depth 1 (v52: never prune quiet normal forks/King-zone/6th-rank pawns!)
+        if (!isPv && !chk && !hadThreat && !ownKingDangerNode && d === 1 && searchedCnt >= 4 && !tac && !gchk && !isEscape && !hasAuraMove && !isFairyMove && !nearPromo && !quietThreat && !isKiller && staticEv > -MTHR && staticEv + futMargin <= al) {
+          p.unmake(u);
+          legalCnt++;
+          continue;
+        }
+
+        p.finishHash(u);
+
+        // Full Check Extension (bounded by chkExtMax; extends sacrificial forcing checks across all depths!)
+        const ext = (gchk && chkExt < (cfg.chkExtMax || 2)) ? 1 : 0;
+        const nextD = d - 1 + ext;
+
+        let child;
+        if (searchedCnt === 0) {
+          child = this.ab(p, nextD, -be + mcEv, -al + mcEv, ply + 1, path, cfg, chkExt + ext, m, false);
+        } else {
+          const allowRed = cfg.lmr && d >= 3 && searchedCnt >= 4 && !chk && !tac && !isEscape && !hasAuraMove && !gchk && !m.cs && !isKiller && !nearPromo && !quietThreat && Math.abs(al) < MTHR;
+          const red = allowRed ? ((!isFairyMove && d >= 6 && searchedCnt >= 12) ? 2 : (isFairyMove && searchedCnt < 8 ? 0 : 1)) : 0;
+          child = this.ab(p, nextD - red, -al - 1 + mcEv, -al + mcEv, ply + 1, path, cfg, chkExt + ext, m, false);
+          if (!this.abort && red > 0 && (-child.val + mcEv) > al) {
+            child = this.ab(p, nextD, -al - 1 + mcEv, -al + mcEv, ply + 1, path, cfg, chkExt + ext, m, false);
+          }
+          if (!this.abort && (-child.val + mcEv) > al && (-child.val + mcEv) < be) {
+            child = this.ab(p, nextD, -be + mcEv, -al + mcEv, ply + 1, path, cfg, chkExt + ext, m, false);
+          }
+        }
+        p.unmake(u);
+        legalCnt++; searchedCnt++;
+        if (this.abort) return { val: 0, rep: false };
+        let sc = -child.val;
+        if (mcEv > 0 && Math.abs(sc) < MTHR) sc += mcEv;
+        if (child.rep) anyRep = true;
+        if (sc > best) {
+          best = sc; bm = m;
+          if (sc > al) {
+            al = sc;
+            if (al >= be) {
+              if (!tac) {
+                if (this.kil[ply] && !sameMove(m, this.kil[ply][0])) {
+                  this.kil[ply][1] = this.kil[ply][0];
+                  this.kil[ply][0] = m;
+                }
+                if (prevMove) {
+                  this.counterMoves[sideIdx][prevMove.fr * n + prevMove.fc][prevMove.tr * n + prevMove.tc] = m;
+                }
+                this.histTable[sideIdx][m.fr * n + m.fc][m.tr * n + m.tc] += d * d;
+              }
+              break;
+            }
+          }
+        }
+      }
+
+      if (legalCnt === 0) return { val: chk ? (-MATE + ply) : 0, rep: false };
+
+      if (!anyRep) {
+        let sv = best; if (sv > MTHR) sv += ply; else if (sv < -MTHR) sv -= ply;
+        this._ttStore(lo, hi, d, sv, best <= oal ? 2 : (best >= be ? 1 : 0), bm);
+      }
+      return { val: best, rep: anyRep && best === 0 };
+    }
+
+    async choose(origPos, lvl, modeName = "base", token = null) {
+      const p = origPos.clone();
+      const cfg = LVL[lvl] || LVL[4];
+      this.modeName = modeName;
+      this.modeCfg = MODES[modeName] || MODES.base;
+      this.rootSide = p.t;
+      this.cancel = token;
+
+      // Cross-turn TT reuse with generation aging (clears on variant change or repetition state)
+      this._syncHistBloom();
+      const ttSig = `${p.n}_${modeName}_${currentPromoList.length}`;
+      if (this.lastTtSig !== ttSig || this.hasHistRep) {
+        this._ttClear();
+        this.lastTtSig = ttSig;
+      } else {
+        this._ttNextGen();
+      }
+      for (let side = 0; side < 2; side++) {
+        for (let sq = 0; sq < MAX_SQ; sq++) {
+          for (let tsq = 0; tsq < MAX_SQ; tsq++) this.histTable[side][sq][tsq] >>= 2;
+        }
+      }
+      for (let ply = 0; ply < 64; ply++) { this.kil[ply][0] = null; this.kil[ply][1] = null; }
+
+      let allLegal = p.legal(false, true);
+      if (!allLegal.length) return null;
+      if (allLegal.length === 1) return { m: allLegal[0], sc: 0, d: 1, n: 1 };
+
+      // Guaranteed instant Mate-in-1 detection across ALL legal moves (including Commander combos!)
+      this.nodes = 0; this.abort = false;
+      for (const m of allLegal) {
+        if (!m._chk) continue;
+        this.nodes++;
+        const u = p.make(m, true);
+        const oppReplies = p.legal(false, false);
+        p.unmake(u);
+        if (oppReplies.length === 0) {
+          return { m, sc: p.t * (MATE - 1), d: 1, n: this.nodes };
+        }
+      }
+
+      let mvs = p.inChk(p.t) ? allLegal : this._filterEffectiveMoves(p, allLegal, false, 0);
+      if (mvs.length === 1) return { m: mvs[0], sc: 0, d: 1, n: 1 };
+
+      const t0 = _now();
+      let lastYield = t0;
+      const timeScale = p.n === 10 ? 1.35 : 1.0;
+      this.soft = t0 + cfg.ms * 0.72 * timeScale;
+      this.hard = t0 + cfg.ms * timeScale;
+
+      const path = null;
+      this.pathLo[0] = p.lo; this.pathHi[0] = p.hi;
+      const rootTi = this._ttProbe(p.lo, p.hi);
+      this._orderMoves(p, mvs, rootTi >= 0 ? this.ttM[rootTi] : null, 0, null, true);
+      let sm = mvs.map((m, idx) => ({ m, v: -INF, sortV: -idx, exact: false }));
+      let bm = mvs[0], bs = -INF, bd = 1;
+
+      for (let d = 1; d <= cfg.md; d++) {
+        if (token && token.aborted) return null;
+        if (d > cfg.bd && _now() >= this.soft) break;
+        if (d > 1) sm.sort((a, b) => b.sortV - a.sortV);
+
+        const spread = Math.max(cfg.w, this.modeCfg.jitter);
+        const useAsp = (d >= 4 && Math.abs(bs) < MTHR && spread === 0);
+        let aspDelta = 55;
+        let rootAl = useAsp ? Math.max(-INF + 2, bs - aspDelta) : -INF;
+        let rootBe = useAsp ? Math.min(INF - 2, bs + aspDelta) : INF;
+        let iterDone = false, abrt = false, foundFastMate = false, res = [], failHighBest = null;
+
+        while (!iterDone) {
+          let al = rootAl;
+          res = [];
+          abrt = false;
+          foundFastMate = false;
+
+          for (let i = 0; i < sm.length; i++) {
+            if (_now() - lastYield >= 8) {
+              await new Promise(r => setTimeout(r, 0));
+              lastYield = _now();
+              if (token && token.aborted) return null;
+            }
+            const m = sm[i].m;
+            const mcEv = Math.abs(p.b[m.fr][m.fc]) === MCH ? this._mcMultiEv(p, m) : 0;
+            const u = p.make(m);
+            const repSeen = (this.histCnt.get(p.key()) || 0) >= 1;
+            const gchk = p.inChk(p.t);
+            const mvSee = m._see || 0;
+            const ext = gchk ? 1 : 0;
+            let ch, exact;
+            if (i === 0) {
+              ch = this.ab(p, d - 1 + ext, -rootBe + mcEv, -al + mcEv, 1, path, cfg, ext, m, false);
+              exact = true;
+            } else {
+              const winAl = (spread > 0 && d === cfg.md && Math.abs(al) < MTHR) ? Math.max(-INF + 2, al - spread) : al;
+              ch = this.ab(p, d - 1 + ext, -winAl - 1 + mcEv, -winAl + mcEv, 1, path, cfg, ext, m, false);
+              exact = false;
+              if (!this.abort && (-ch.val + mcEv) > winAl) {
+                ch = this.ab(p, d - 1 + ext, -rootBe + mcEv, -winAl + mcEv, 1, path, cfg, ext, m, false);
+                exact = true;
+              }
+            }
+            p.unmake(u);
+
+            if (token && token.aborted) return null;
+            if (this.abort) { abrt = true; break; }
+            let v = -ch.val;
+            if (mcEv > 0 && Math.abs(v) < MTHR) v += mcEv;
+            if (repSeen && v > 90 && v < MTHR) v -= (v > 250 ? Math.max(this.modeCfg.contempt, 45) : this.modeCfg.contempt);
+            const sortV = exact ? v : (al - 10000 - i);
+            res.push({ m, v, sortV, exact });
+            if (v > al) {
+              al = v;
+              if (v >= MATE - 3) {
+                bm = m; bs = v; bd = d; foundFastMate = true;
+                break;
+              }
+              if (al >= rootBe) break;
+            }
+          }
+
+          if (foundFastMate || abrt || !useAsp) {
+            iterDone = true;
+          } else {
+            const bestItem = res.reduce((acc, x) => (!acc || x.v > acc.v) ? x : acc, null);
+            const bestV = bestItem ? bestItem.v : -INF;
+            if (bestV <= rootAl) {
+              aspDelta *= 3;
+              rootAl = aspDelta >= 800 ? -INF : Math.max(-INF + 2, bs - aspDelta);
+            } else if (bestV >= rootBe) {
+              // Promote the fail-high move to index 0 before widening beta & preserve it if re-search times out
+              if (bestItem) {
+                failHighBest = bestItem;
+                const hiIdx = sm.findIndex(x => sameMove(x.m, bestItem.m));
+                if (hiIdx > 0) { const [hi] = sm.splice(hiIdx, 1); sm.unshift(hi); }
+              }
+              aspDelta *= 3;
+              rootBe = aspDelta >= 800 ? INF : Math.min(INF - 2, bs + aspDelta);
+            } else {
+              iterDone = true;
+            }
+          }
+        }
+
+        if (foundFastMate) break;
+        if (abrt) {
+          let pickedPartial = false;
+          if (res.length > 0) {
+            const bestPartial = res.filter(x => x.exact && x.v > rootAl).sort((a, b) => b.v - a.v)[0];
+            if (bestPartial) {
+              const prevCollapsed = (res[0] && (res[0].v < -MTHR || res[0].v < bs - 200));
+              const beatsFirst = (res.length > 1 && bestPartial.v > res[0].v && (prevCollapsed || bestPartial.v >= res[0].v + 60 || bestPartial.v >= bs - 150));
+              const promotedWin = (res.length === 1 && !sameMove(bestPartial.m, bm) && bestPartial.v > bs);
+              if (bestPartial.v > MTHR || beatsFirst || promotedWin) {
+                bm = bestPartial.m; bs = bestPartial.v; bd = d;
+                pickedPartial = true;
+              }
+            }
+          }
+          if (!pickedPartial && failHighBest && failHighBest.v > bs) {
+            bm = failHighBest.m; bs = failHighBest.v; bd = d;
+          }
+          break;
+        }
+        res.sort((a, b) => b.sortV - a.sortV);
+        sm = res; bm = sm[0].m; bs = sm[0].v; bd = d;
+        if (bs > MTHR) break;
+      }
+
+      if (token && token.aborted) return null;
+      // Non-blunder aggression guard for Patricia: verify chosen aggressive move doesn't drop material vs top alternatives
+      if (this.modeName === "patricia" && Math.abs(bs) < MTHR && sm.length > 1) {
+        const exactTop = sm.filter(x => x.exact && sm[0].v - x.v <= 140).slice(0, 4);
+        if (exactTop.length > 1) {
+          const savedMc = this.modeCfg;
+          this.modeCfg = MODES.base;
+          let bestBaseV = -INF, bestBaseMove = bm, chosenBaseV = -INF;
+          for (let k = 0; k < exactTop.length; k++) {
+            const cand = exactTop[k].m;
+            const u = p.make(cand);
+            const bv = -this.ab(p, Math.min(3, Math.max(2, bd - 2)), -INF, INF, 1, path, cfg, 0, cand, false).val;
+            p.unmake(u);
+            if (sameMove(cand, bm)) chosenBaseV = bv;
+            if (bv > bestBaseV) { bestBaseV = bv; bestBaseMove = cand; }
+          }
+          this.modeCfg = savedMc;
+          if (!this.abort && chosenBaseV > -INF && bestBaseV - chosenBaseV > 95) {
+            bm = bestBaseMove;
+            bs = bestBaseV;
+          }
+        }
+      }
+      const spread = Math.max(cfg.w, this.modeCfg.jitter);
+      const jitter = Math.max(cfg.ch, this.modeCfg.jitter);
+      if (spread > 0 && Math.abs(bs) < MTHR && sm.length > 1) {
+        const cands = sm.filter(x => x.exact && sm[0].v - x.v <= spread);
+        if (cands.length > 1) {
+          let pick = cands[0], best = -INF;
+          for (const x of cands) { const j = x.v + (Math.random() - .5) * jitter; if (j > best) { best = j; pick = x; } }
+          bm = pick.m; bs = pick.v;
+        }
+      }
+      return { m: bm, sc: p.t * bs, d: bd, n: this.nodes };
+    }
+
+    _maxHangingVal(p, side) {
+      let maxH = 0;
+      const n = p.n;
+      this.ev.fillPinned(p, 1, this.ev.wPinArr);
+      this.ev.fillPinned(p, -1, this.ev.bPinArr);
+      const hasArea = ((p.pmask & M_AREA_PIECES) !== 0) || ((p.pmask2 & M2_AREA_PIECES) !== 0);
+      if (hasArea) this.ev._fillImmediateAreaThreats(p, -side, this.sacArea);
+      const wK = p.findK(1), bK = p.findK(-1);
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          const v = p.b[r][c];
+          if (v * side <= 0) continue;
+          const a = Math.abs(v);
+          if (royal(a)) continue;
+          const val = this.ev.effVal(p, a, side);
+          if (val < 300 || val <= maxH) continue;
+          let loss = 0;
+          if (p.att(r, c, -side)) {
+            const attInfo = this.ev._scanAttackers(p, r, c, -side, null, side === 1 ? this.ev.bPinArr : this.ev.wPinArr, null, 0, side === 1 ? bK : wK, -1, -1, -1, -1, true, false);
+            if (attInfo) {
+              const defInfo = this.ev._scanAttackers(p, r, c, side, null, side === 1 ? this.ev.wPinArr : this.ev.bPinArr, null, 0, side === 1 ? wK : bK, -1, -1, -1, -1, true, true);
+              loss = (a === BN && p.bnSide(side).a > 0) ? (p.bnSide(side).s > 0 ? 800 : 250) : (!defInfo ? val : Math.max(0, val - attInfo.val));
+            }
+          }
+          if (hasArea && this.sacArea[r * n + c] >= 2) {
+            const areaLoss = (a === BN && p.bnSide(side).a > 0) ? (p.bnSide(side).s > 0 ? 800 : 250) : Math.round(val * 0.72);
+            if (areaLoss > loss) loss = areaLoss;
+          }
+          if (loss > maxH) maxH = loss;
+        }
+      }
+      return maxH;
+    }
+
+    _moveHitsSq(p, om, tr, tc) {
+      const oa = Math.abs(p.b[om.fr][om.fc]);
+      if (!om.bl && !om.nad && !om.nsw && !(oa === UB1 && om.usp >= 0) && !(oa === HYD && om.hb >= 0) && !(oa === DM && om.dfrz) && !(oa === DM && om.dcl) && !(oa === UB1 && om.sw >= 0 && om.tr === om.fr && om.tc === om.fc) && !(oa === BN && om.nw >= 0 && om.tr === om.fr && om.tc === om.fc)) {
+        if (om.tr === tr && om.tc === tc) return true;
+      }
+      if (om.gr || om.poly) return om.tr === tr && om.tc === tc;
+      if (oa === UB1 && om.usp >= 0) return p.udSpearSqs(om.fr, om.fc, om.usp).some(([sr, sc]) => sr === tr && sc === tc);
+      if (oa === BN && om.nad)       return p.bnAppleDropSqs(om.tr, om.tc).some(([sr, sc]) => sr === tr && sc === tc);
+      if (oa === HYD && om.hb >= 0)  return p.hydSpraySqs(om.fr, om.fc, om.hb).some(([sr, sc]) => sr === tr && sc === tc);
+      if (oa === BN && om.nw >= 0)   return p.bnWipeoutSqs(om.tr, om.tc, om.nw).some(([sr, sc]) => sr === tr && sc === tc);
+      if (oa === FLR && om.flr >= 0) {
+        const pl = p.flrDancePlan(om.fr, om.fc, p.t, om.flr);
+        return !!(pl && (pl.kills.some(([sr, sc]) => sr === tr && sc === tc) || pl.shieldPops.some(([sr, sc]) => sr === tr && sc === tc)));
+      }
+      if (oa === SAL || oa === CDR || oa === SAM || oa === MIN || (oa === BKG && om.bl) || (oa === UB1 && om.sw >= 0) || (oa === DM && om.dfan)) {
+        return p.splashSqs(oa, om.fr, om.fc, om.tr, om.tc, om.bl, om.sw, om.dfan ? 1 : 0).some(([sr, sc]) => sr === tr && sc === tc);
+      }
+      return false;
+    }
+
+    _detectSacrifice(p, m, seeVal) {
+      const mover = p.t;
+      const a = Math.abs(p.b[m.fr][m.fc]);
+      const pieceVal = this.ev.effVal(p, a, mover);
+      const isStat = m.bl || m.gr || m.poly || m.dfrz || m.dcl || m.nad || (m.usp >= 0) || (m.hb >= 0) || (m.sw >= 0 && m.tr === m.fr && m.tc === m.fc) || (m.nw >= 0 && m.tr === m.fr && m.tc === m.fc);
+      const isFlrDance = (a === FLR && m.flr >= 0);
+      const capPiece = (!isStat && !m.nsw && !isFlrDance && p.b[m.tr][m.tc]) ? Math.abs(p.b[m.tr][m.tc]) : 0;
+      const directCapVal = capPiece ? this.ev.effVal(p, capPiece, -mover) : (m.ep ? 100 : 0);
+
+      // Compute pre-move hanging value and test post-move legal opponent tactical replies (including fairy specials!)
+      const beforeHang = this._maxHangingVal(p, mover);
+      const u = p.make(m, true);
+      let splashVal = 0;
+      for (const [, , tg] of u.spl) {
+        if (tg * mover < 0) splashVal += this.ev.effVal(p, Math.abs(tg), -mover);
+      }
+      const totalGainOnMove = directCapVal + splashVal;
+      const afterHang = this._maxHangingVal(p, mover);
+      const destR = isFlrDance ? u.flrEndR : m.tr;
+      const destC = isFlrDance ? u.flrEndC : m.tc;
+
+      // Verify opponent actually has a LEGAL capture or fairy special that wins real material on the surface!
+      let oppCanCaptureDest = false, oppDestHitSee = 0, oppBestPassiveCapSee = 0;
+      const oppLegalCaps = p.legal(true, false);
+      for (const om of oppLegalCaps) {
+        if (om.dfrz || om.dcl) continue;
+        const oSee = this.ev.see(p, om);
+        const hitsDest = !isStat && this._moveHitsSq(p, om, destR, destC);
+        if (hitsDest && oSee >= 180) {
+          oppCanCaptureDest = true;
+          if (oSee > oppDestHitSee) oppDestHitSee = oSee;
+        }
+        if (!hitsDest && oSee > oppBestPassiveCapSee) {
+          oppBestPassiveCapSee = oSee;
+        }
+      }
+      p.unmake(u);
+
+      // Active sacrifice: moving a non-pawn piece (>=280) into a genuine negative SEE (<= -220) OR into a winning fairy special (>=220),
+      // not a simple trade (totalGainOnMove < pieceVal - 150), AND opponent has a legal punishing reply!
+      const activeSac = !isStat && pieceVal >= 280 && (seeVal <= -220 || oppDestHitSee >= 220) && totalGainOnMove < pieceVal - 150 && oppCanCaptureDest;
+
+      // Passive sacrifice: leaving a real piece (>=300) newly en prise (capture or fairy special) by >=260 cp,
+      // not already offset by a capture/splash on this move, AND opponent has a legal winning reply!
+      const passiveSac = (afterHang >= 300) && (afterHang - beforeHang >= 260) && (totalGainOnMove < afterHang - 120) && (oppBestPassiveCapSee >= 220);
+
+      const isQuiet = !this._isTactical(p, m) && !m._chk && !m.pr && !m.bl && !m.gr && !m.poly && !m.dfan && !m.dfl && !m.dfrz && !m.dcl && !m.nad && !(m.usp >= 0) && !(m.sw >= 0) && !(m.nw >= 0) && !(m.hb >= 0) && !(m.flr >= 0);
+      return {
+        activeSac,
+        passiveSac,
+        sacAmt: Math.max(activeSac ? Math.max(-seeVal, oppDestHitSee) : 0, passiveSac ? Math.min(afterHang, oppBestPassiveCapSee) : 0),
+        isQuiet,
+        piece: a
+      };
+    }
+
+    _countPieces(p) {
+      let cnt = 0;
+      const n = p.n;
+      for (let r = 0; r < n; r++) {
+        const row = p.b[r];
+        for (let c = 0; c < n; c++) if (row[c]) cnt++;
+      }
+      return cnt;
+    }
+
+    async analyzePosition(origPos, playedMove, histEntries, opts = {}, token = null, onProgress = null) {
+      const p = origPos.clone();
+      const baseCfg = LVL[opts.level || 8] || LVL[8];
+      const budgetMs = opts.ms || baseCfg.ms;
+      const cfg = { ...baseCfg, ms: budgetMs };
+
+      this.modeName = "base";
+      this.modeCfg = MODES.base;
+      this.rootSide = p.t;
+      this.cancel = token;
+
+      this.histCnt.clear();
+      if (histEntries) {
+        for (const [k, v] of histEntries) this.histCnt.set(k, v);
+      }
+
+      this._syncHistBloom();
+      const ttSig = `REV_${p.n}_${currentPromoList.length}`;
+      if (this.lastTtSig !== ttSig || this.hasHistRep) {
+        this._ttClear();
+        this.lastTtSig = ttSig;
+      } else {
+        this._ttNextGen();
+      }
+      for (let side = 0; side < 2; side++) {
+        for (let sq = 0; sq < MAX_SQ; sq++) {
+          for (let tsq = 0; tsq < MAX_SQ; tsq++) this.histTable[side][sq][tsq] >>= 2;
+        }
+      }
+      for (let ply = 0; ply < 64; ply++) { this.kil[ply][0] = null; this.kil[ply][1] = null; }
+
+      const allLegal = p.legal(false, true);
+      if (!allLegal.length) return null;
+
+      let playedRef = allLegal.find(m => sameMove(m, playedMove));
+      if (!playedRef) {
+        playedRef = allLegal.find(m => m.fr === playedMove.fr && m.fc === playedMove.fc && m.tr === playedMove.tr && m.tc === playedMove.tc && (m.pr || 0) === (playedMove.pr || 0)) || allLegal[0];
+      }
+
+      this.nodes = 0;
+      this.abort = false;
+      const t0 = _now();
+      let lastYield = t0;
+      const yieldInterval = opts.yieldMs ?? 12;
+      const timeScale = p.n === 10 ? 1.25 : 1.0;
+
+      // Dynamic Full-Depth Target: NEVER reduces below Lv 8 depth 8 (goes up to d9-d12 in simplified/endgame positions)
+      const pieceCnt = this._countPieces(p);
+      const isUltra = opts.profile === "ultra";
+      const minTargetD = opts.minDepth || (isUltra ? 9 : 8);
+      const bonusEndD = pieceCnt <= 6 ? 3 : (pieceCnt <= 10 ? 2 : (pieceCnt <= 16 ? 1 : 0));
+      const targetDepth = Math.min(cfg.md, minTargetD + bonusEndD);
+
+      // Give full 22s+ hard ceiling so even ultra-complex fairy positions reach depth 8+,
+      // while normal positions finish cleanly right after completing targetDepth (zero wasted aborted time!)
+      this.soft = t0 + budgetMs * 0.85 * timeScale;
+      this.hard = t0 + budgetMs * 1.15 * timeScale;
+
+      const seePlayed = this.ev.see(p, playedRef);
+      const sacInfo = this._detectSacrifice(p, playedRef, seePlayed);
+
+      // Exact reverse-order reuse: when pos[ply+1] was already evaluated cleanly by Lv 8, reuse its deeper score (never for 3-fold draws)
+      let reuseNextScore = false;
+      let nextPlayedMover = null;
+      const nextDepthHint = opts.nextDepth || 0;
+      if (opts.nextBestScoreWhite !== undefined && opts.nextBestScoreWhite !== null && nextDepthHint > 0) {
+        const uChk = p.make(playedRef);
+        const nextKeyCnt = this.histCnt.get(p.key()) || 0;
+        p.unmake(uChk);
+        if (nextKeyCnt < 2) {
+          nextPlayedMover = p.t * opts.nextBestScoreWhite;
+          reuseNextScore = true;
+        }
+      }
+
+      // Single legal move (forced): reuse ply+1 score instantly when available, otherwise use abort-safe iterative deepening
+      if (allLegal.length === 1) {
+        if (reuseNextScore && nextDepthHint >= 4) {
+          const v = nextPlayedMover;
+          return {
+            bestMove: serializeMove(playedRef),
+            bestScoreMover: v,
+            bestScoreWhite: p.t * v,
+            secondMove: null,
+            secondScoreMover: null,
+            playedMove: serializeMove(playedRef),
+            playedScoreMover: v,
+            playedScoreWhite: p.t * v,
+            shallowBestMover: v,
+            shallowPlayedMover: v,
+            depth: nextDepthHint + 1,
+            forced: true,
+            legalCount: 1,
+            seePlayed,
+            sacInfo,
+            nodes: this.nodes,
+            elapsedMs: Math.round(_now() - t0)
+          };
+        }
+        const path = null;
+        this.pathLo[0] = p.lo; this.pathHi[0] = p.hi;
+        const u = p.make(playedRef);
+        const maxD = Math.min(targetDepth, 9);
+        let bestV = 0, doneD = 1;
+        for (let fd = 1; fd <= maxD; fd++) {
+          if (token && token.aborted) { p.unmake(u); return null; }
+          if (fd > 2 && fd >= minTargetD && _now() >= this.soft) break;
+          const ch = this.ab(p, fd - 1, -INF, INF, 1, path, cfg, 0, playedRef, false);
+          if (this.abort) break;
+          bestV = -ch.val;
+          doneD = fd;
+          if (fd >= 6 && Math.abs(bestV) > MTHR) break;
+        }
+        p.unmake(u);
+        if (token && token.aborted) return null;
+        return {
+          bestMove: serializeMove(playedRef),
+          bestScoreMover: bestV,
+          bestScoreWhite: p.t * bestV,
+          secondMove: null,
+          secondScoreMover: null,
+          playedMove: serializeMove(playedRef),
+          playedScoreMover: bestV,
+          playedScoreWhite: p.t * bestV,
+          shallowBestMover: bestV,
+          shallowPlayedMover: bestV,
+          depth: doneD,
+          forced: true,
+          legalCount: 1,
+          seePlayed,
+          sacInfo,
+          nodes: this.nodes,
+          elapsedMs: Math.round(_now() - t0)
+        };
+      }
+
+      // Build root candidate list and guarantee playedRef is included
+      let mvs = p.inChk(p.t) ? allLegal : this._filterEffectiveMoves(p, allLegal, false, 0);
+      if (!mvs.some(m => sameMove(m, playedRef))) mvs.push(playedRef);
+
+      const path = null;
+      this.pathLo[0] = p.lo; this.pathHi[0] = p.hi;
+      const rootTi = this._ttProbe(p.lo, p.hi);
+      this._orderMoves(p, mvs, rootTi >= 0 ? this.ttM[rootTi] : null, 0, null, true);
+
+      let sm = mvs.map((m, idx) => ({ m, v: -INF, sortV: -idx, exact: false }));
+      let best1M = mvs[0], best1V = -INF, finalD = 1;
+      let shallowBestMover = null, shallowPlayedMover = null;
+      let playedPhase1V = null, playedPhase1D = 0;
+
+      // PHASE 1: Fast Single-PV + Aspiration Iterative Deepening to targetDepth (3x-5x faster than unwindowed MultiPV!)
+      for (let d = 1; d <= targetDepth; d++) {
+        if (token && token.aborted) return null;
+        if (d > 2 && d >= minTargetD && _now() >= this.soft) break;
+        if (d > 1) sm.sort((a, b) => b.sortV - a.sortV);
+
+        const useAsp = (d >= 4 && Math.abs(best1V) < MTHR);
+        let aspDelta = 45;
+        let rootAl = useAsp ? Math.max(-INF + 2, best1V - aspDelta) : -INF;
+        let rootBe = useAsp ? Math.min(INF - 2, best1V + aspDelta) : INF;
+        let iterDone = false, abrt = false, foundFastMate = false, res = [], iterPlayedV = null;
+
+        while (!iterDone) {
+          let al = rootAl;
+          res = [];
+          abrt = false;
+          foundFastMate = false;
+
+          for (let i = 0; i < sm.length; i++) {
+            if (yieldInterval > 0 && _now() - lastYield >= yieldInterval) {
+              await new Promise(r => setTimeout(r, 0));
+              lastYield = _now();
+              if (token && token.aborted) return null;
+            }
+            const m = sm[i].m;
+            const u = p.make(m);
+            const repSeen = (this.histCnt.get(p.key()) || 0) >= 1;
+            const gchk = p.inChk(p.t);
+            const mvSee = m._see || 0;
+            const ext = gchk ? 1 : 0;
+
+            let ch, exact;
+            if (i === 0) {
+              ch = this.ab(p, d - 1 + ext, -rootBe, -al, 1, path, cfg, ext, m, false);
+              exact = true;
+            } else {
+              ch = this.ab(p, d - 1 + ext, -al - 1, -al, 1, path, cfg, ext, m, false);
+              exact = false;
+              if (!this.abort && -ch.val > al) {
+                ch = this.ab(p, d - 1 + ext, -rootBe, -al, 1, path, cfg, ext, m, false);
+                exact = true;
+              }
+            }
+            p.unmake(u);
+
+            if (token && token.aborted) return null;
+            if (this.abort) { abrt = true; break; }
+
+            let v = -ch.val;
+            if (repSeen && v > 90 && v < MTHR) v -= this.modeCfg.contempt;
+            const sortV = exact ? v : (al - 10000 - i);
+            res.push({ m, v, sortV, exact });
+            if (exact && v > rootAl && v < rootBe && sameMove(m, playedRef)) {
+              iterPlayedV = v;
+            }
+
+            if (v > al) {
+              al = v;
+              if (v >= MATE - 3) {
+                best1M = m; best1V = v; finalD = d; foundFastMate = true;
+                break;
+              }
+              if (al >= rootBe) break;
+            }
+          }
+
+          if (foundFastMate || abrt || !useAsp) {
+            iterDone = true;
+          } else {
+            const bestItem = res.reduce((acc, x) => (!acc || x.v > acc.v) ? x : acc, null);
+            const bv = bestItem ? bestItem.v : -INF;
+            if (bv <= rootAl) {
+              aspDelta *= 3;
+              rootAl = aspDelta >= 800 ? -INF : Math.max(-INF + 2, best1V - aspDelta);
+            } else if (bv >= rootBe) {
+              if (bestItem) {
+                const hiIdx = sm.findIndex(x => sameMove(x.m, bestItem.m));
+                if (hiIdx > 0) { const [hi] = sm.splice(hiIdx, 1); sm.unshift(hi); }
+              }
+              aspDelta *= 3;
+              rootBe = aspDelta >= 800 ? INF : Math.min(INF - 2, best1V + aspDelta);
+            } else {
+              iterDone = true;
+            }
+          }
+        }
+
+        if (abrt) break;
+
+        if (!foundFastMate) {
+          res.sort((a, b) => b.sortV - a.sortV);
+          sm = res;
+          best1M = sm[0].m;
+          best1V = sm[0].v;
+          finalD = d;
+          if (iterPlayedV !== null) {
+            playedPhase1V = iterPlayedV;
+            playedPhase1D = d;
+          }
+        } else {
+          // Keep sm up to date on early mate cutoff so subsequent depths & Phase 3 second-best probe never use stale ordering
+          for (const rItem of res) {
+            const idx = sm.findIndex(x => sameMove(x.m, rItem.m));
+            if (idx >= 0) sm[idx] = rItem;
+          }
+          const mateIdx = sm.findIndex(x => sameMove(x.m, best1M));
+          if (mateIdx > 0) {
+            const [mateEntry] = sm.splice(mateIdx, 1);
+            mateEntry.v = best1V; mateEntry.sortV = best1V; mateEntry.exact = true;
+            sm.unshift(mateEntry);
+          } else if (mateIdx === 0) {
+            sm[0].v = best1V; sm[0].sortV = best1V; sm[0].exact = true;
+          }
+          if (iterPlayedV !== null) {
+            playedPhase1V = iterPlayedV;
+            playedPhase1D = d;
+          }
+        }
+
+        // Capture depth-2 shallow baseline for Magnificent / Mysterious detection (abort-safe)
+        if (d === 2 || shallowBestMover === null) {
+          shallowBestMover = best1V;
+          if (sameMove(best1M, playedRef)) {
+            shallowPlayedMover = best1V;
+          } else {
+            const u2 = p.make(playedRef);
+            const ch2 = this.ab(p, Math.max(1, d - 1), -INF, INF, 1, path, cfg, 0, playedRef, false);
+            p.unmake(u2);
+            if (!this.abort) shallowPlayedMover = -ch2.val;
+          }
+        }
+
+        if (onProgress && d >= 5) {
+          onProgress({
+            depth: finalD,
+            nodes: this.nodes,
+            elapsedMs: Math.round(_now() - t0),
+            bestScoreWhite: p.t * best1V
+          });
+        }
+
+        // Early stop if forced winning mate is proven at depth >= 6 (keep searching to minTargetD when losing mate!)
+        if (d >= 6 && (best1V > MTHR || (d >= minTargetD && best1V < -MTHR))) break;
+        // Predictive stop: once minTargetD (d8/d9) is completed, only attempt d+1 if predicted next iteration fits comfortably in budget
+        if (d >= minTargetD && (_now() - t0) * 3.8 >= budgetMs * 0.85 * timeScale) break;
+      }
+
+      if (token && token.aborted) return null;
+
+      // Grant a generous protected grace window (+6.5s) so playedMove finishes cleanly at exact finalD
+      this.abort = false;
+      this.hard = Math.max(this.hard, _now() + 6500);
+
+      // PHASE 2: Exact Played-Move Score at depth >= finalD (0 extra nodes if played === best, already exact in Phase 1, or known from ply+1!)
+      let playedV = best1V;
+      let playedExactDone = sameMove(best1M, playedRef);
+      if (!playedExactDone && reuseNextScore && nextDepthHint >= finalD) {
+        playedV = nextPlayedMover;
+        playedExactDone = true;
+      } else if (!playedExactDone && playedPhase1D === finalD && playedPhase1V !== null) {
+        playedV = playedPhase1V;
+        playedExactDone = true;
+      }
+      if (!playedExactDone) {
+        const uP = p.make(playedRef);
+        const repSeenP = (this.histCnt.get(p.key()) || 0) >= 1;
+        const gchkP = p.inChk(p.t);
+        const extP = gchkP ? 1 : 0;
+
+        // Progressive deepening on playedMove from d=max(3, finalD-2)..finalD keeps TT hot and never overwrites with an aborted 0
+        let lastPV = null;
+        let lastPdDone = 0;
+        let chP = null;
+        const startPD = Math.max(3, finalD - 2);
+        for (let pd = startPD; pd <= finalD; pd++) {
+          const hintV = lastPV !== null ? lastPV : shallowPlayedMover;
+          if (pd >= 5 && hintV !== null && Math.abs(hintV) < MTHR) {
+            let lo = Math.max(-INF + 2, hintV - 65);
+            let hi = Math.min(INF - 2, Math.max(hintV + 65, best1V + 25));
+            chP = this.ab(p, pd - 1 + extP, -hi, -lo, 1, path, cfg, extP, playedRef, false);
+            if (!this.abort && (-chP.val <= lo || -chP.val >= hi)) {
+              chP = this.ab(p, pd - 1 + extP, -INF, INF, 1, path, cfg, extP, playedRef, false);
+            }
+          } else {
+            chP = this.ab(p, pd - 1 + extP, -INF, INF, 1, path, cfg, extP, playedRef, false);
+          }
+          if (this.abort || (token && token.aborted)) break;
+          lastPV = -chP.val;
+          lastPdDone = pd;
+          if (pd === finalD) playedExactDone = true;
+        }
+        p.unmake(uP);
+        if (token && token.aborted) return null;
+        if (lastPV !== null && (!reuseNextScore || lastPdDone >= nextDepthHint)) {
+          playedV = lastPV;
+          if (repSeenP && playedV > 90 && playedV < MTHR) playedV -= this.modeCfg.contempt;
+        } else if (reuseNextScore) {
+          playedV = nextPlayedMover;
+          if (nextDepthHint >= finalD - 1) playedExactDone = true;
+        } else if (shallowPlayedMover !== null) {
+          playedV = shallowPlayedMover;
+        } else {
+          playedV = best1V;
+        }
+      }
+
+      // ONLY promote playedRef to best1M if Phase 2 completed cleanly at finalD AND re-verifying best1M confirms it!
+      if (playedExactDone && !sameMove(best1M, playedRef) && playedV > best1V) {
+        this.abort = false;
+        this.hard = Math.max(this.hard, _now() + 3000);
+        const uB = p.make(best1M);
+        const gchkB = p.inChk(p.t);
+        const extB = gchkB ? 1 : 0;
+        const chB = this.ab(p, finalD - 1 + extB, -INF, INF, 1, path, cfg, extB, best1M, false);
+        p.unmake(uB);
+        if (!this.abort && !(token && token.aborted)) {
+          const verifiedBestV = -chB.val;
+          if (playedV > verifiedBestV) {
+            const oldBestM = best1M;
+            best1M = playedRef;
+            best1V = playedV;
+            if (!sm.some(x => sameMove(x.m, oldBestM))) {
+              sm.unshift({ m: oldBestM, v: verifiedBestV, sortV: verifiedBestV, exact: true });
+            }
+          } else {
+            best1V = verifiedBestV;
+          }
+        }
+      } else if (!playedExactDone && playedV > best1V) {
+        // Never allow an aborted/shallower search to outscore the full-depth best move!
+        playedV = best1V;
+      }
+
+      // PHASE 3: Conditional Narrowed Second-Best Probe (resilient +6.5s grace & top-8 guarantee so !! / ! / !!! / ∅ are never dropped!)
+      let secondM = null, secondV = null, secondExact = false;
+      const wpGapNow = Math.max(0, wpFromScore(best1V) - wpFromScore(playedV));
+      const needSecond = ((wpGapNow <= 2.2) || (best1V > MTHR && playedV > MTHR)) && (best1V >= -150 || sacInfo.isQuiet);
+
+      if (needSecond && sm.length > 1) {
+        // Lower bound clamp: anything worse than best1V - 360 cp already proves a massive "only-move" gap!
+        const floorAl = (Math.abs(best1V) < MTHR) ? Math.max(-MATE, best1V - 360) : (best1V > MTHR ? 500 : -MATE);
+        let al2 = floorAl;
+        const capBe = Math.min(INF - 2, best1V + 2);
+        const probeD = Math.max(1, finalD);
+        let checkedAlts = 0;
+        this.abort = false;
+        this.hard = Math.max(this.hard, _now() + 6500);
+
+        for (let i = 0; i < sm.length; i++) {
+          const m = sm[i].m;
+          if (sameMove(m, best1M)) continue;
+          if (yieldInterval > 0 && _now() - lastYield >= yieldInterval) {
+            await new Promise(r => setTimeout(r, 0));
+            lastYield = _now();
+            if (token && token.aborted) return null;
+          }
+          const u = p.make(m);
+          const gchk = p.inChk(p.t);
+          const mvSee = m._see || 0;
+          const ext = gchk ? 1 : 0;
+
+          let ch = this.ab(p, probeD - 1 + ext, -al2 - 1, -al2, 1, path, cfg, ext, m, false);
+          let v = -ch.val;
+          if (!this.abort && v > al2) {
+            ch = this.ab(p, probeD - 1 + ext, -capBe, -al2, 1, path, cfg, ext, m, false);
+            v = -ch.val;
+          }
+          p.unmake(u);
+
+          if (token && token.aborted) return null;
+          if (this.abort) break;
+
+          checkedAlts++;
+          if (v > al2) {
+            al2 = v;
+            secondM = m;
+            secondV = v;
+            if (al2 >= best1V - 10) break; // Second move is essentially tied -> not an "only move", stop immediately!
+          }
+        }
+        if (!this.abort || checkedAlts >= 8) {
+          if (secondV !== null) {
+            secondExact = true;
+          } else {
+            // Top alternatives all failed low <= floorAl (proven massive only-move gap)
+            secondV = floorAl;
+            secondM = null;
+            secondExact = false;
+          }
+        } else {
+          // Aborted before checking top 8 alternatives: discard partial probe
+          secondM = null;
+          secondV = null;
+          secondExact = false;
+        }
+      }
+
+      if (token && token.aborted) return null;
+      return {
+        bestMove: serializeMove(best1M),
+        bestScoreMover: best1V,
+        bestScoreWhite: p.t * best1V,
+        secondMove: (secondExact && secondM) ? serializeMove(secondM) : null,
+        secondScoreMover: secondV,
+        secondExact,
+        playedMove: serializeMove(playedRef),
+        playedScoreMover: playedV,
+        playedScoreWhite: p.t * playedV,
+        shallowBestMover: shallowBestMover ?? best1V,
+        shallowPlayedMover: shallowPlayedMover ?? playedV,
+        depth: finalD,
+        forced: false,
+        legalCount: allLegal.length,
+        seePlayed,
+        sacInfo,
+        nodes: this.nodes,
+        elapsedMs: Math.round(_now() - t0)
+      };
+    }
+  }
+
+  /* ==========================================================================
+     6. PRESETS & BOARD SHARE CODEC
+     ========================================================================== */
+  const PRESETS = {
+    std:      { b:[R,N,B,Q,K,B,N,R],                  w:[R,N,B,Q,K,B,N,R],                  padB:[SUP,SUP], padW:[SUP,SUP] },
+    mythic:   { b:[MIN,N,CHR,Q,K,CHR,N,MIN],          w:[MIN,N,CHR,Q,K,CHR,N,MIN],          padB:[SAL,SAL], padW:[SAL,SAL] },
+    hydra:    { b:[R,N,CHR,HYD,K,CHR,N,R],            w:[R,N,CHR,HYD,K,CHR,N,R],            padB:[SAL,SAL], padW:[SAL,SAL] },
+    ub1raid:  { b:[R,N,B,Q,K,B,N,R],                  w:[E,E,E,UB1,K,E,E,E], wnp:1,           padB:[SUP,SUP], padW:[E,E] },
+    ub1duel:  { b:[E,E,CDR,E,K,CDR,E,E],              w:[E,E,E,UB1,K,E,E,E], np:1,            padB:[E,E],     padW:[E,E] },
+    bnraid:   { b:[R,N,B,Q,K,B,N,R],                  w:[E,E,E,BN,K,E,E,E],  wnp:1,           padB:[SUP,SUP], padW:[E,E] },
+    bnduel:   { b:[R,N,B,UB1,K,B,N,R],                w:[R,N,B,BN,K,B,N,R],                   padB:[SUP,SUP], padW:[SUP,SUP] },
+    dmraid:   { b:[R,N,B,Q,K,B,N,R],                  w:[E,E,E,DM,K,E,E,E],  wnp:1,           padB:[SUP,SUP], padW:[E,E] },
+    dmclash:  { b:[R,N,B,BN,K,B,N,R],                 w:[R,N,B,DM,K,B,N,R],                   padB:[SUP,SUP], padW:[SUP,SUP] },
+    dmub1:    { b:[R,N,B,UB1,K,B,N,R],                w:[R,N,B,DM,K,B,N,R],                   padB:[SUP,SUP], padW:[SUP,SUP] },
+    mha:      { b:[R,N,CDR,SHG,CKG,SHG,N,R],          w:[R,N,DEK,BKG,CKG,DEK,N,R],          padB:[WCH,WCH], padW:[FF,FF] },
+    feudal:   { b:[R,WIZ,SAM,Q,K,SAM,WIZ,R],          w:[R,WIZ,SAM,Q,K,SAM,WIZ,R],          padB:[SNP,SNP], padW:[SNP,SNP] },
+    florentino:{ b:[R,N,SAM,FLR,K,B,FLR,R],           w:[R,N,SAM,FLR,K,B,FLR,R],            padB:[WIZ,WIZ], padW:[WIZ,WIZ] },
+    icedragon: { b:[R,N,IDR,Q,K,B,IDR,R],             w:[R,N,IDR,Q,K,B,IDR,R],              padB:[CHR,CHR], padW:[CHR,CHR] },
+    madchemist:{ b:[R,N,B,MCH,K,B,N,R],               w:[R,N,B,MCH,K,B,N,R],                padB:[WIZ,WCH], padW:[WIZ,WCH] },
+    capablanca:{ b:[R,ARB,B,Q,K,B,CHC,R],             w:[R,ARB,B,Q,K,B,CHC,R],              padB:[N,N],     padW:[N,N] },
+    amazon:    { b:[R,N,ARB,AMZ,K,B,CHC,R],           w:[R,N,ARB,AMZ,K,B,CHC,R],            padB:[B,N],     padW:[B,N] },
+    elemental:{ b:[R,WCH,FF,Q,K,FF,WCH,R],            w:[R,WCH,FF,Q,K,FF,WCH,R],            padB:[SAL,SAL], padW:[SAL,SAL] },
+    raid:     { b:[R,N,B,Q,K,B,N,R],                  w:[E,E,E,CDR,K,CDR,E,E], wnp:1,           padB:[SUP,SUP], padW:[E,E] },
+    heroes:   { b:[R,N,B,Q,K,B,N,R],                  w:[R,N,DEK,BKG,CKG,DEK,N,R],          padB:[SUP,SUP], padW:[FF,FF] },
+    shig:     { b:[R,N,B,Q,K,B,N,R],                  w:[R,WCH,B,SHG,CKG,B,WCH,R],          padB:[SUP,SUP], padW:[MIN,MIN] },
+    spiders:  { b:[R,N,B,Q,K,B,N,R],                  w:[R,N,SPD,Q,K,SPD,N,R],              padB:[SUP,SUP], padW:[CHR,CHR] },
+    dragon:   { b:[R,N,B,Q,K,B,N,R],                  w:[R,N,B,Q,K,B,CDR,R],                padB:[SUP,SUP], padW:[CHR,CHR] },
+    arena:    { b:[MIN,WCH,SHG,UB1,CKG,CDR,CHR,SAL],  w:[MIN,WCH,DEK,UB1,CKG,CDR,CHR,SNP],  padB:[SUP,HYD], padW:[SUP,HYD] },
+    ckings:   { b:[R,SUP,B,Q,CKG,B,SUP,R],            w:[R,SUP,B,Q,CKG,B,SUP,R],            padB:[CHR,CHR], padW:[CHR,CHR] },
+    kings:    { b:[E,E,E,E,K,E,E,E],                  w:[E,E,E,E,K,E,E,E], np:1,            padB:[E,E],     padW:[E,E] }
+  };
+
+  function expandBackRank(arr8, pad, n) {
+    if (n !== 10) return arr8;
+    const [pL, pR] = pad || [E, E];
+    return [arr8[0], pL, arr8[1], arr8[2], arr8[3], arr8[4], arr8[5], arr8[6], pR, arr8[7]];
+  }
+
+  function encodeBoard(p) {
+    const n = p.n, rows = [];
+    for (let r = 0; r < n; r++) {
+      const tokens = [];
+      let empty = 0;
+      for (let c = 0; c < n; c++) {
+        const v = p.b[r][c];
+        if (!v) { empty++; continue; }
+        if (empty > 0) { tokens.push("e" + empty); empty = 0; }
+        const side = v > 0 ? "w" : "b";
+        const code = META[Math.abs(v)].c;
+        const dv = p.dec[r][c];
+        const fv = p.frz[r][c];
+        tokens.push(`${side}${code}${dv > 0 ? "@" + dv : ""}${fv > 0 ? "#" + fv : ""}${Math.abs(v) === IDR && p.idrMode[r][c] === 1 ? "^1" : ""}${Math.abs(v) === MCH && p.mcMode[r][c] === 1 ? "~1" : ""}`);
+      }
+      if (empty > 0) tokens.push("e" + empty);
+      rows.push(tokens.join(","));
+    }
+    const ubMeta = `${p.ub.w.s}.${p.ub.w.p}.${p.ub.w.sp},${p.ub.b.s}.${p.ub.b.p}.${p.ub.b.sp}`;
+    const bnMeta = `${p.bn.w.s}.${p.bn.w.a}.${p.bn.w.ad},${p.bn.b.s}.${p.bn.b.a}.${p.bn.b.ad}`;
+    const dmMeta = `${p.dm.w.fan}.${p.dm.w.fl}.${p.dm.w.frz}.${p.dm.w.cl},${p.dm.b.fan}.${p.dm.b.fl}.${p.dm.b.frz}.${p.dm.b.cl}`;
+    if (n === 8) {
+      return `FC1:${p.t === 1 ? "w" : "b"}:${p.cas}:${p.ep}:${rows.join("/")}:${ubMeta}:${bnMeta}:${dmMeta}`;
+    }
+    return `FC2:${n}:${p.t === 1 ? "w" : "b"}:${p.cas}:${p.ep}:${rows.join("/")}:${ubMeta}:${bnMeta}:${dmMeta}`;
+  }
+
+  function decodeBoard(str) {
+    const clean = str.trim();
+    const parts = clean.split(":");
+    let n = 8, idx = 1;
+    if (parts[0] === "FC1") {
+      if (parts.length < 5 || parts.length > 8) throw new Error("Invalid FC1 share code structure");
+      n = 8; idx = 1;
+    } else if (parts[0] === "FC2") {
+      if (parts.length < 6 || parts.length > 9) throw new Error("Invalid FC2 share code structure");
+      n = parseInt(parts[1], 10);
+      if (n !== 8 && n !== 10) throw new Error("Unsupported board size in share code (expected 8 or 10)");
+      idx = 2;
+    } else {
+      throw new Error("Invalid share code prefix (expected FC1:... or FC2:...)");
+    }
+
+    const np = new Pos(n);
+    np.t = parts[idx] === "b" ? -1 : 1;
+    np.cas = Math.max(0, Math.min(15, parseInt(parts[idx + 1], 10) || 0));
+    np.ep = Math.max(-1, Math.min(n - 1, parseInt(parts[idx + 2], 10)));
+    if (isNaN(np.ep)) np.ep = -1;
+
+    const rowStrs = parts[idx + 3].split("/");
+    if (rowStrs.length !== n) throw new Error(`Share code must contain ${n} ranks`);
+    let wCmdCount = 0, bCmdCount = 0;
+    for (let r = 0; r < n; r++) {
+      let c = 0;
+      for (const tok of rowStrs[r].split(",")) {
+        if (!tok) continue;
+        if (tok[0] === "e") {
+          const run = parseInt(tok.slice(1), 10);
+          if (isNaN(run) || run < 1 || c + run > n) throw new Error(`Bad empty run on rank ${n - r}`);
+          c += run;
+        } else {
+          const [beforeMc, mcPart] = tok.split("~");
+          const [beforeMode, modePart] = beforeMc.split("^");
+          const [beforeFrz, frzPart] = beforeMode.split("#");
+          const [piecePart, decPart] = beforeFrz.split("@");
+          const side = piecePart[0] === "w" ? 1 : piecePart[0] === "b" ? -1 : 0;
+          const id = CODE_TO_ID[piecePart.slice(1)];
+          if (!side || !id || c >= n) throw new Error(`Unknown piece '${tok}' on rank ${n - r}`);
+          if (isCommander(id)) {
+            if (side === 1) { if (++wCmdCount > 1) throw new Error("Max 1 Commander (Undyne the Undying, Newton, or Douma) per side"); }
+            else { if (++bCmdCount > 1) throw new Error("Max 1 Commander (Undyne the Undying, Newton, or Douma) per side"); }
+          }
+          np.b[r][c] = side * id;
+          if (decPart) np.dec[r][c] = Math.max(0, Math.min(2, parseInt(decPart, 10) || 0));
+          if (frzPart) np.frz[r][c] = Math.max(0, Math.min(8, parseInt(frzPart, 10) || 0));
+          if (modePart && id === IDR) np.idrMode[r][c] = parseInt(modePart, 10) ? 1 : 0;
+          if (mcPart && id === MCH) np.mcMode[r][c] = parseInt(mcPart, 10) ? 1 : 0;
+          c++;
+        }
+      }
+      if (c !== n) throw new Error(`Rank ${n - r} does not sum to ${n} squares`);
+    }
+    if (parts.length >= idx + 5) {
+      const [wStr, bStr] = parts[idx + 4].split(",");
+      if (wStr) { const [ws, wp, wsp] = wStr.split("."); np.ub.w = { s: +ws ? 1 : 0, p: Math.max(0, Math.min(1199, +wp || 0)), sp: wsp !== undefined ? Math.max(0, Math.min(2, +wsp || 0)) : 2 }; }
+      if (bStr) { const [bs, bp, bsp] = bStr.split("."); np.ub.b = { s: +bs ? 1 : 0, p: Math.max(0, Math.min(1199, +bp || 0)), sp: bsp !== undefined ? Math.max(0, Math.min(2, +bsp || 0)) : 2 }; }
+    }
+    if (parts.length >= idx + 6) {
+      const [wBn, bBn] = parts[idx + 5].split(",");
+      if (wBn) { const [ws, wa, wad] = wBn.split("."); np.bn.w = { s: +ws ? 1 : 0, a: +wa ? 1 : 0, ad: wad !== undefined ? Math.max(0, Math.min(2, +wad || 0)) : 2 }; }
+      if (bBn) { const [bs, ba, bad] = bBn.split("."); np.bn.b = { s: +bs ? 1 : 0, a: +ba ? 1 : 0, ad: bad !== undefined ? Math.max(0, Math.min(2, +bad || 0)) : 2 }; }
+    }
+    if (parts.length >= idx + 7) {
+      const [wDm, bDm] = parts[idx + 6].split(",");
+      if (wDm) { const [fa, fl, fr, cl] = wDm.split("."); np.dm.w = { fan: Math.max(0, Math.min(3, +fa || 0)), fl: Math.max(0, Math.min(3, +fl || 0)), frz: +fr ? 1 : 0, cl: Math.max(0, Math.min(2, +cl || 0)) }; }
+      if (bDm) { const [fa, fl, fr, cl] = bDm.split("."); np.dm.b = { fan: Math.max(0, Math.min(3, +fa || 0)), fl: Math.max(0, Math.min(3, +fl || 0)), frz: +fr ? 1 : 0, cl: Math.max(0, Math.min(2, +cl || 0)) }; }
+    }
+    if (!np.findK(1) || !np.findK(-1)) throw new Error("Both sides must have a King or Chrono-King");
+    np.rehash();
+    return np;
+  }
+
+
+  const _now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+
+  function serializeMove(m) {
+    if (!m) return null;
+    const o = { fr: m.fr, fc: m.fc, tr: m.tr, tc: m.tc };
+    if (m.pr) o.pr = m.pr;
+    if (m.ep) o.ep = 1;
+    if (m.dp) o.dp = 1;
+    if (m.cs) o.cs = m.cs;
+    if (m.bl) o.bl = 1;
+    if (m.gr) o.gr = 1;
+    if (m.poly) o.poly = 1;
+    if (m.sw >= 0) o.sw = m.sw;
+    if (m.usp >= 0) o.usp = m.usp;
+    if (m.nw >= 0) o.nw = m.nw;
+    if (m.nad) o.nad = 1;
+    if (m.nsw) o.nsw = 1;
+    if (m.hb >= 0) o.hb = m.hb;
+    if (m.dfan) o.dfan = 1;
+    if (m.dfl) o.dfl = 1;
+    if (m.dfrz) o.dfrz = 1;
+    if (m.dcl) o.dcl = 1;
+    if (m.flr >= 0) o.flr = m.flr;
+    if (m.mcr >= 0 && m.mcc >= 0) { o.mcr = m.mcr; o.mcc = m.mcc; }
+    return o;
+  }
+
+  function formatMoveAlg(posBefore, m, uAfter = null) {
+    if (!posBefore || !m) return "—";
+    const n = posBefore.n;
+    const mv = posBefore.b[m.fr][m.fc];
+    const a = Math.abs(mv);
+    if (!a) return "—";
+    const alg = (r, c) => String.fromCharCode(97 + c) + (n - r);
+    const isStatSweep = (a === UB1 && m.sw >= 0 && m.tr === m.fr && m.tc === m.fc);
+    const isUdSpear   = (a === UB1 && m.usp >= 0);
+    const isStatWipe  = (a === BN  && m.nw >= 0 && m.tr === m.fr && m.tc === m.fc);
+    const isBnDrop    = (a === BN  && !!m.nad);
+    const isBnSwap    = (a === BN  && !!m.nsw);
+    const isHydSpray  = (a === HYD && m.hb >= 0);
+    const isDmFreeze  = (a === DM  && !!m.dfrz);
+    const isDmClone   = (a === DM  && !!m.dcl);
+    const isFlrDance  = (a === FLR && m.flr >= 0);
+    const cap = (!m.bl && !m.gr && !m.poly && !isStatSweep && !isUdSpear && !isStatWipe && !isBnDrop && !isBnSwap && !isHydSpray && !isDmFreeze && !isDmClone && !isFlrDance && posBefore.b[m.tr][m.tc]) || m.ep;
+    const splLen = uAfter && uAfter.spl ? uAfter.spl.length : 0;
+    const decLen = uAfter && uAfter.decayed ? uAfter.decayed.length : 0;
+    const frzLen = uAfter && uAfter.frzHits ? uAfter.frzHits : 0;
+
+    let nt;
+    if (isStatSweep) {
+      nt = `UD${alg(m.fr, m.fc)}🩸${UB1_SWEEPS[m.sw].tag}${splLen ? `(+${splLen})` : ""}`;
+    } else if (isUdSpear) {
+      nt = `UD${alg(m.fr, m.fc)}🔱${UD_SPEARS[m.usp].tag}${splLen ? `(+${splLen})` : ""}`;
+    } else if (isStatWipe) {
+      nt = `BN${alg(m.fr, m.fc)}🍎${BN_DIRS[m.nw].tag}${splLen ? `(-${splLen})` : ""}`;
+    } else if (isBnDrop) {
+      nt = `BN${alg(m.fr, m.fc)}🍏${alg(m.tr, m.tc)}${splLen ? `(+${splLen})` : ""}`;
+    } else if (isBnSwap) {
+      nt = `BN${alg(m.fr, m.fc)}🔄${alg(m.tr, m.tc)}`;
+    } else if (isHydSpray) {
+      nt = `HY${alg(m.fr, m.fc)}☣️${HYD_BEAMS[m.hb].tag}`;
+    } else if (isDmFreeze) {
+      nt = `DM${alg(m.fr, m.fc)}❄️${frzLen ? `(${frzLen})` : ""}`;
+    } else if (isDmClone) {
+      nt = `DM${alg(m.fr, m.fc)}🧊+${alg(m.tr, m.tc)}`;
+    } else if (a === DM && m.dfl) {
+      nt = `DM${alg(m.fr, m.fc)}⚡${alg(m.tr, m.tc)}`;
+    } else if (m.bl) {
+      nt = `${META[a].c}${alg(m.fr, m.fc)}💥T:${alg(m.tr, m.tc)}${splLen ? `(+${splLen})` : ""}`;
+    } else if (m.poly) {
+      nt = `${META[a].c}${alg(m.fr, m.fc)}🪄${alg(m.tr, m.tc)}=MN`;
+    } else if (isFlrDance) {
+      const pl = (uAfter && uAfter.flrPlan) ? uAfter.flrPlan : posBefore.flrDancePlan(m.fr, m.fc, posBefore.t, m.flr);
+      const endTag = pl ? (pl.returned ? "↩" : (pl.endR !== m.tr || pl.endC !== m.tc ? `→${alg(pl.endR, pl.endC)}` : "")) : "";
+      const kCnt = splLen || (pl ? pl.kills.length : 0);
+      nt = `FL${alg(m.fr, m.fc)}🌸${alg(m.tr, m.tc)}${endTag}${kCnt ? `(+${kCnt})` : ""}`;
+    } else if (m.gr) {
+      nt = `${META[a].c}${alg(m.fr, m.fc)}${a === WCH ? "🔮" : "✊"}${alg(m.tr, m.tc)}`;
+    } else {
+      nt = m.cs === "K" ? "O-O" : m.cs === "Q" ? "O-O-O" : `${a === P ? "" : META[a].c}${alg(m.fr, m.fc)}${cap ? "x" : "-"}${alg(m.tr, m.tc)}`;
+      if (m.pr) nt += "=" + META[m.pr].c;
+      if (a === UB1 && m.sw >= 0) nt += `🩸${UB1_SWEEPS[m.sw].tag}${splLen ? `(+${splLen})` : ""}`;
+      else if (a === BN && m.nw >= 0) nt += `🍎${BN_DIRS[m.nw].tag}${splLen ? `(-${splLen})` : ""}`;
+      else if (a === DM && m.dfan) nt += `🪭${splLen ? `(+${splLen})` : ""}`;
+      else if (a === MCH && uAfter && uAfter.mcHit) nt += `${uAfter.mcHit[2] === 0 ? "💣" : "❄️"}${alg(uAfter.mcHit[0], uAfter.mcHit[1])}`;
+      else if (splLen) nt += `${a === SAM ? "⚔️" : (a === MIN ? "🪓" : "💥")}(+${splLen})`;
+    }
+    if (decLen) nt += `💀(${decLen})`;
+    return nt;
+  }
+
+  const RATING_ORDER = [
+    "magnificent", "brilliant", "great", "mysterious",
+    "best", "excellent", "good", "standard",
+    "inaccuracy", "mistake", "blunder", "superblunder"
+  ];
+  const RATING_META = {
+    magnificent:  { sym: "!!!", label: "Magnificent",   cls: "rt-magnificent" },
+    brilliant:    { sym: "!!",  label: "Brilliant",     cls: "rt-brilliant" },
+    great:        { sym: "!",   label: "Great",         cls: "rt-great" },
+    mysterious:   { sym: "∅",   label: "Mysterious",    cls: "rt-mysterious" },
+    best:         { sym: "★",   label: "Best",          cls: "rt-best" },
+    excellent:    { sym: "👍",  label: "Excellent",     cls: "rt-excellent" },
+    good:         { sym: "✓",   label: "Good",          cls: "rt-good" },
+    standard:     { sym: "0",   label: "Standard",      cls: "rt-standard" },
+    inaccuracy:   { sym: "?!",  label: "Inaccuracy",    cls: "rt-inaccuracy" },
+    mistake:      { sym: "?",   label: "Mistake",       cls: "rt-mistake" },
+    blunder:      { sym: "??",  label: "Blunder",       cls: "rt-blunder" },
+    superblunder: { sym: "???", label: "Super Blunder", cls: "rt-superblunder" }
+  };
+
+  function wpFromScore(v) {
+    if (v >= MTHR) {
+      const plies = Math.max(0, MATE - v - 1);
+      return 99.5 + 0.5 * Math.exp(-0.08 * plies);
+    }
+    if (v <= -MTHR) {
+      const plies = Math.max(0, MATE + v - 1);
+      return 0.5 * (1 - Math.exp(-0.08 * plies));
+    }
+    return 100 / (1 + Math.exp(-0.00368208 * v));
+  }
+
+  // Chess.com CAPS2-style Tier-Calibrated Per-Move Accuracy (0..100, null for forced neutral moves)
+  // Guarantees: Good moves NEVER get 100%, Excellent moves NEVER get 100%, strict monotonic ordering across all 12 tiers!
+  function moveAccuracyForTier(key, effLoss, cpLoss = 0, forced = false) {
+    if (forced) return null; // Neutral forced move (excluded from game accuracy average, like Chess.com Book/Forced)
+    const lerp = (hi, lo, t) => hi - (hi - lo) * Math.max(0, Math.min(1, t));
+    const l = Math.max(0, effLoss);
+    switch (key) {
+      case "magnificent":
+      case "great":
+      case "mysterious":
+      case "best":
+        return 100.0;
+      case "brilliant":
+        return l <= 0.35 ? 100.0 : Number(lerp(99.8, 98.2, (l - 0.35) / 1.4).toFixed(1));
+      case "excellent": {
+        const t = Math.max(l / 2.0, Math.min(1, cpLoss / 65));
+        return Number(lerp(97.5, 92.0, t).toFixed(1));
+      }
+      case "good": {
+        const t = Math.max((l - 1.8) / 3.2, Math.min(1, Math.max(0, cpLoss - 30) / 180));
+        return Number(lerp(91.0, 82.0, t).toFixed(1));
+      }
+      case "standard": {
+        const t = Math.max((l - 3.5) / 2.5, Math.min(1, Math.max(0, cpLoss - 50) / 160));
+        return Number(lerp(81.5, 74.0, t).toFixed(1));
+      }
+      case "inaccuracy":
+        return Number(lerp(73.5, 60.0, (l - 5.0) / 5.0).toFixed(1));
+      case "mistake":
+        return Number(lerp(59.5, 36.0, (l - 10.0) / 10.0).toFixed(1));
+      case "blunder":
+        return Number(lerp(35.5, 12.0, (l - 20.0) / 14.0).toFixed(1));
+      case "superblunder":
+        return Number(lerp(11.5, 0.0, (l - 34.0) / 30.0).toFixed(1));
+      default:
+        return Number(Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * l) - 3.1669)).toFixed(1));
+    }
+  }
+
+  function moveAccuracy(wpLoss) {
+    const l = Math.max(0, wpLoss);
+    return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * l) - 3.1669));
+  }
+
+  function formatEvalShort(cpW) {
+    if (cpW === null || cpW === undefined) return "—";
+    if (Math.abs(cpW) > MTHR) {
+      const plies = Math.max(1, MATE - Math.abs(cpW));
+      const mvs = Math.max(1, Math.ceil(plies / 2));
+      return (cpW > 0 ? "+M" : "-M") + mvs;
+    }
+    const v = cpW / 100;
+    return (v > 0 ? "+" : "") + (Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
+  }
+
+  function classifyMove(res, plyIndex) {
+    const bestV = res.bestScoreMover;
+    const secondV = res.secondScoreMover;
+    const playedV = res.playedScoreMover;
+    const shallowPlayedV = res.shallowPlayedMover ?? playedV;
+    const depth = res.depth || 1;
+    const sac = res.sacInfo || { activeSac: false, passiveSac: false, sacAmt: 0, isQuiet: false };
+
+    const epBest = wpFromScore(bestV);
+    const epPlayed = wpFromScore(playedV);
+    const rawEpLoss = Math.max(0, epBest - epPlayed);
+    const cpLoss = (Math.abs(bestV) < MTHR && Math.abs(playedV) < MTHR) ? Math.max(0, bestV - playedV) : 0;
+
+    const bestIsWinMate    = bestV > MTHR;
+    const playedIsWinMate  = playedV > MTHR;
+    const bestIsLoseMate   = bestV < -MTHR;
+    const playedIsLoseMate = playedV < -MTHR;
+    const exactMatch = sameMove(res.bestMove, res.playedMove);
+
+    // Regime-aware Effective Loss: catches real mistakes/blunders even in +5..+15 winning or Fairy positions where sigmoid flattens!
+    let effLoss = rawEpLoss;
+    if (!exactMatch && !bestIsWinMate && !bestIsLoseMate && cpLoss > 0) {
+      const absBest = Math.abs(bestV);
+      if (absBest <= 400) {
+        // Balanced / moderate advantage: ~90cp -> Inaccuracy, ~160cp -> Mistake, ~310cp -> Blunder
+        effLoss = Math.max(effLoss, cpLoss * 0.062);
+      } else if (absBest <= 900) {
+        // Clearly winning (+4 to +9): ~140cp -> Inaccuracy, ~270cp (hanging a minor piece!) -> Mistake, ~530cp -> Blunder
+        effLoss = Math.max(effLoss, cpLoss * 0.036);
+      } else {
+        // Huge blowout / Fairy material lead (+9+): never cap catastrophic blunders below Blunder/Super Blunder!
+        if (bestV > 900 && playedV < 350) {
+          effLoss = Math.max(effLoss, cpLoss * 0.045);
+        } else {
+          effLoss = Math.max(effLoss, Math.min(34.0, cpLoss * 0.028));
+        }
+      }
+    }
+    if (!exactMatch && bestIsWinMate && playedIsWinMate && playedV < bestV - 2) {
+      const slowerPlies = bestV - playedV;
+      effLoss = Math.max(effLoss, Math.min(4.8, 0.9 + slowerPlies * 0.45));
+    }
+    if (!exactMatch && bestIsLoseMate && playedIsLoseMate && playedV < bestV - 2) {
+      const fasterLoss = bestV - playedV;
+      effLoss = Math.max(effLoss, Math.min(7.5, 1.5 + fasterLoss * 0.70));
+    }
+
+    const isBestMove = exactMatch || (effLoss <= 0.15 && cpLoss <= 8 && !bestIsWinMate) || (bestIsWinMate && playedIsWinMate && playedV >= bestV - 2);
+    const isTopChoiceForBrilliant = exactMatch || (effLoss <= 0.45 && cpLoss <= 15 && (!bestIsWinMate || playedIsWinMate));
+    const hasSecond = secondV !== null && secondV !== undefined;
+    const secondGapWp = hasSecond ? Math.max(0, epBest - wpFromScore(secondV)) : 0;
+    const secondGapCp = (hasSecond && Math.abs(bestV) < MTHR && Math.abs(secondV) < MTHR) ? Math.max(0, bestV - secondV) : 0;
+    const isSac = !!(sac.activeSac || sac.passiveSac);
+
+    // Strict Chess.com Overkill Guard: if the 2nd-best move is ALREADY completely winning (+3.20+), sacrificing isn't Brilliant unless it forces mate!
+    const notOverkillBrilliant = hasSecond && (secondV < 320 || (playedIsWinMate && !(secondV > MTHR)));
+    const notOverkillGreat     = hasSecond && (secondV < 450 || (playedIsWinMate && !(secondV > MTHR)));
+
+    let shallowSurprise = 0;
+    if (playedIsWinMate && shallowPlayedV < MTHR) shallowSurprise = 650;
+    else if (!playedIsWinMate && !playedIsLoseMate && Math.abs(shallowPlayedV) < MTHR) shallowSurprise = playedV - shallowPlayedV;
+
+    let key = "standard", reason = "Routine standard move.";
+    const lossDisplay = (cpLoss >= 90 && !bestIsWinMate && !playedIsLoseMate)
+      ? `−${(cpLoss / 100).toFixed(2)} eval / −${rawEpLoss.toFixed(1)}% EP`
+      : `−${rawEpLoss.toFixed(1)}% expected pts`;
+
+    if (res.forced) {
+      key = "standard";
+      reason = "Forced — only legal move in this position.";
+    } else if ((!bestIsLoseMate && bestV >= -150 && playedIsLoseMate) || (bestIsWinMate && playedV < 250) || effLoss >= 33.0) {
+      key = "superblunder";
+      effLoss = Math.max(effLoss, 35.0);
+      reason = playedIsLoseMate ? "Walked straight into a forced checkmate."
+             : (bestIsWinMate ? "Threw away a forced checkmate!" : `Catastrophic loss (${lossDisplay}).`);
+    } else if ((!bestIsLoseMate && playedIsLoseMate) || (bestIsWinMate && !playedIsWinMate && playedV < 600) || effLoss >= 19.0) {
+      key = "blunder";
+      effLoss = Math.max(effLoss, 20.0);
+      reason = playedIsLoseMate ? "Allowed a forced checkmate."
+             : (bestIsWinMate ? "Missed forced mate and lost decisive control." : `Major blunder (${lossDisplay}).`);
+    } else if ((bestIsWinMate && !playedIsWinMate && playedV >= 600) || effLoss >= 9.5) {
+      key = "mistake";
+      effLoss = Math.max(effLoss, 10.5);
+      reason = bestIsWinMate ? "Missed a forced checkmate, though still winning." : `Tactical or positional mistake (${lossDisplay}).`;
+    } else if (effLoss >= 5.0) {
+      key = "inaccuracy";
+      effLoss = Math.max(effLoss, 5.2);
+      reason = `Slight inaccuracy (${lossDisplay}).`;
+    } else if (bestIsLoseMate && playedIsLoseMate) {
+      if (isBestMove) {
+        key = "best";
+        reason = "Strongest defensive resistance against forced mate.";
+      } else if (bestV - playedV >= 6) {
+        key = "inaccuracy";
+        effLoss = Math.max(effLoss, 5.5);
+        reason = "Shortened resistance in a lost position.";
+      } else {
+        key = "good";
+        effLoss = Math.max(effLoss, 2.4);
+        reason = "Reasonable defense in an already lost position.";
+      }
+    } else if (bestIsWinMate && playedIsWinMate && playedV < bestV - 2) {
+      const slowerPlies = bestV - playedV;
+      if (slowerPlies <= 4) {
+        key = "excellent";
+        reason = "Still forces checkmate, just 1–2 moves slower than optimal.";
+      } else {
+        key = "good";
+        reason = "Still forces checkmate, though a significantly faster mate existed.";
+      }
+    } else if (
+      isBestMove && depth >= 7 && hasSecond && playedV >= 180 && (secondV < 280 || (playedIsWinMate && !(secondV > MTHR))) && (
+        (isSac && (playedIsWinMate || (shallowSurprise >= 200 && secondGapWp >= 14.0))) ||
+        (!isSac && playedIsWinMate && shallowPlayedV < 350 && secondGapWp >= 22.0)
+      )
+    ) {
+      key = "magnificent";
+      reason = isSac ? "Deep, game-winning sacrifice missed at shallow depth!" : "Deep hidden mating sequence only Lv 8 could spot!";
+    } else if (
+      isTopChoiceForBrilliant && isSac && depth >= 6 && (plyIndex >= 6 || playedIsWinMate) &&
+      playedV >= -40 && notOverkillBrilliant &&
+      (secondGapWp >= 8.0 || secondGapCp >= 120 || (playedIsWinMate && !(secondV > MTHR)))
+    ) {
+      key = "brilliant";
+      reason = sac.activeSac ? "Sound tactical sacrifice — clearly stronger than non-sacrificial alternatives!" : "Brilliant piece offer — opponent cannot safely accept!";
+    } else if (
+      isBestMove && plyIndex >= 6 && sac.isQuiet && !isSac && depth >= 6 && hasSecond &&
+      shallowSurprise >= 85 && (secondGapWp >= 5.5 || secondGapCp >= 85) && notOverkillGreat
+    ) {
+      key = "mysterious";
+      reason = "Deep, non-forcing quiet move — looks subtle on the surface yet Lv 8 proves it strongest.";
+    } else if (
+      (isBestMove || (effLoss <= 0.5 && cpLoss <= 15)) && hasSecond && notOverkillGreat &&
+      playedV >= -120 && (secondGapWp >= 12.0 || (bestIsWinMate && !(secondV > MTHR) && secondV < 600))
+    ) {
+      key = "great";
+      reason = "Critical only-move — every other alternative drops significant advantage.";
+    } else if (isBestMove) {
+      key = "best";
+      reason = "Matches Base Level 8's top engine choice.";
+    } else if (effLoss <= 2.0) {
+      if (bestV > 1200 && playedV > 1200 && cpLoss > 400) {
+        key = "good";
+        reason = "Practical winning move while maintaining a crushing advantage.";
+      } else {
+        key = "excellent";
+        reason = "Almost as strong as Level 8's top choice.";
+      }
+    } else if (effLoss <= 3.8) {
+      key = "good";
+      reason = "Solid playable move, though a stronger continuation existed.";
+    } else {
+      key = "standard";
+      reason = plyIndex < 6 ? "Standard opening / developing move with slight concession." : "Playable standard move with a minor concession.";
+    }
+
+    const acc = moveAccuracyForTier(key, effLoss, cpLoss, !!res.forced);
+
+    return {
+      key,
+      sym: RATING_META[key].sym,
+      label: RATING_META[key].label,
+      cls: RATING_META[key].cls,
+      reason,
+      wpLoss: Number(rawEpLoss.toFixed(2)),
+      effLoss: Number(effLoss.toFixed(2)),
+      acc
+    };
+  }
+
+  // Chess.com CAPS2-style Game Accuracy: blends Volatility-Weighted Mean (55%) + Harmonic Mean (45%)
+  function computeGameSummary(evals) {
+    const countsW = {}, countsB = {};
+    for (const k of RATING_ORDER) { countsW[k] = 0; countsB[k] = 0; }
+
+    // Precompute Expected Points trajectory for local volatility weighting
+    const epSeries = evals.map(ev => ev ? wpFromScore(ev.playedScoreWhite) : null);
+    const winSize = Math.max(2, Math.min(8, Math.floor(evals.length / 10) || 2));
+
+    const volatilityAt = (idx) => {
+      const lo = Math.max(0, idx - winSize);
+      const hi = Math.min(epSeries.length - 1, idx + winSize);
+      const vals = [];
+      for (let j = lo; j <= hi; j++) if (epSeries[j] !== null) vals.push(epSeries[j]);
+      if (vals.length < 2) return 1.0;
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const variance = vals.reduce((a, b) => a + (b - mean) * (b - mean), 0) / vals.length;
+      const std = Math.sqrt(variance);
+      return Math.max(0.5, Math.min(12.0, std));
+    };
+
+    const sideAccW = [], sideWtW = [];
+    const sideAccB = [], sideWtB = [];
+    let done = 0;
+
+    for (let i = 0; i < evals.length; i++) {
+      const ev = evals[i];
+      if (!ev || !ev.rating) continue;
+      done++;
+      const k = ev.rating.key;
+      if (ev.side === 1) countsW[k] = (countsW[k] || 0) + 1;
+      else countsB[k] = (countsB[k] || 0) + 1;
+
+      const acc = ev.rating.acc;
+      if (acc === null || acc === undefined || isNaN(acc)) continue; // Exclude neutral forced moves
+      const wt = 0.5 + volatilityAt(i) / 6.0;
+      if (ev.side === 1) { sideAccW.push(acc); sideWtW.push(wt); }
+      else               { sideAccB.push(acc); sideWtB.push(wt); }
+    }
+
+    const blendCAPS2 = (accs, wts) => {
+      if (!accs.length) return null;
+      let wSum = 0, wTotal = 0, invSum = 0;
+      for (let i = 0; i < accs.length; i++) {
+        wSum += accs[i] * wts[i];
+        wTotal += wts[i];
+        invSum += 1 / Math.max(8, accs[i]);
+      }
+      const weightedMean = wSum / (wTotal || 1);
+      const harmonicMean = accs.length / invSum;
+      const raw = 0.55 * weightedMean + 0.45 * harmonicMean;
+      return Number(Math.max(0, Math.min(100, raw)).toFixed(1));
+    };
+
+    return {
+      accW: blendCAPS2(sideAccW, sideWtW),
+      accB: blendCAPS2(sideAccB, sideWtB),
+      countsW, countsB,
+      done
+    };
+  }
+
+  function setPromoMode(mode) {
+    currentPromoList = (mode === "normal") ? NORMAL_PROMOS : FAIRY_PROMOS;
+  }
+  function getPromoList() { return currentPromoList; }
+
+    return {
+      PIECE, MAX_PIECE_ID, ALL_PIECES, FAIRY_PROMOS, NORMAL_PROMOS,
+      PIECE_VAL, META, CODE_TO_ID, VEC, HYD_BEAMS, UB1_SWEEPS, UD_SPEARS, BN_DIRS, BN_APPLES, FLR_LOOPS,
+      MAX_N, MAX_SQ, royal, isCommander, uniqueBoss, snpSpec, castleSpec, getFreezeOffsets,
+      Pos, Evaluator, SearchEngine, INF, MATE, MTHR, LVL, MODES, sameMove,
+      PRESETS, expandBackRank, encodeBoard, decodeBoard,
+      setPromoMode, getPromoList, serializeMove, formatMoveAlg,
+      RATING_ORDER, RATING_META, wpFromScore, moveAccuracy, moveAccuracyForTier, formatEvalShort, classifyMove, computeGameSummary
+    };
+  }
+
+  const KERNEL = createEngineKernel();
+  const {
+    PIECE, MAX_PIECE_ID, ALL_PIECES, FAIRY_PROMOS, NORMAL_PROMOS,
+    PIECE_VAL, META, CODE_TO_ID, VEC, HYD_BEAMS, UB1_SWEEPS, UD_SPEARS, BN_DIRS, BN_APPLES, FLR_LOOPS,
+    MAX_N, MAX_SQ, royal, isCommander, uniqueBoss, snpSpec, castleSpec, getFreezeOffsets,
+    Pos, Evaluator, SearchEngine, INF, MATE, MTHR, LVL, MODES, sameMove,
+    PRESETS, expandBackRank, encodeBoard, decodeBoard,
+    setPromoMode, getPromoList, serializeMove, formatMoveAlg,
+    RATING_ORDER, RATING_META, wpFromScore, moveAccuracy, moveAccuracyForTier, formatEvalShort, classifyMove, computeGameSummary
+  } = KERNEL;
+  const { E, P, N, B, R, Q, K, SUP, SNP, SPD, SAL, CDR, CKG, BKG, DEK, SHG, FF, WCH, MAN, WIZ, SAM, UB1, CHR, MIN, HYD, BN, DM, DMC, FLR, IDR, CHC, ARB, AMZ, MCH } = PIECE;
+
+  /* ==========================================================================
+     2. SVG ARTWORK FACTORY (Distinct Full-Body White vs Black Palettes)
+     ========================================================================== */
+  function pieceSVG(a, s) {
+    const isW = s > 0;
+    const f = isW ? "url(#wg)" : "url(#bg)";
+    const st = isW ? "#141414" : "#0c0c0c";
+    const dt = isW ? "#1e293b" : "#cbd5e1";
+    const ac = isW ? "#f59e0b" : "#fbbf24";
+    const cy = "#22d3ee";
+    const baseRim = isW ? "#f8fafc" : "#18181b";
+    const baseStroke = isW ? "#0f172a" : "#f59e0b";
+    // Exact Chess.com Neo palette sampled directly from high-res Neo reference (soft charcoal outlines, silky contrast)
+    const nFill = isW ? "#f9f9f9" : "#595755";
+    const nShd  = isW ? "#d2d2d2" : "#42403e";
+    const nHi   = isW ? "#ffffff" : "#767370";
+    const nLine = isW ? "#343230" : "#22201e";
+    const nTrim = isW ? "#475569" : "#94a3b8";
+
+    const customArt = {
+      [BKG]: (() => {
+        // Katsuki Bakugo — Sharp Anime Character Bust (angular V-chin, explosive spiky hair, jagged eye mask with orange flare-fins, high-collar X-strap hero suit)
+        const hair    = isW ? "#fef08a" : "#d97706";
+        const hairHi  = isW ? "#ffffff" : "#fbbf24";
+        const hairShd = isW ? "#eab308" : "#92400e";
+        const suit    = isW ? "#f1f5f9" : "#18181b";
+        const suitShd = isW ? "#cbd5e1" : "#090d16";
+        const xStrap  = isW ? "#f97316" : "#ef4444";
+        const gaunt   = isW ? "#4d7c0f" : "#365314";
+        const out     = "#0f172a";
+        return `
+          <!-- Sharp Explosive Anime Hair Spikes (Back Layer) -->
+          <path d="M13 21.5L5.5 16l5.2-1.8L7 6.8l7.6 3.6L16.2 3l6.3 5.2L28.8 3l1.6 7.4L38 6.8l-3.7 7.4L39.5 16L32 21.5z" fill="${hair}" stroke="${out}" stroke-width="1.4"/>
+          <path d="M8.8 14.5l4.2-1.5M36.2 14.5l-4.2-1.5M16.8 5.2l2.2 4.8M28.2 5.2l-2.2 4.8" stroke="${hairShd}" stroke-width="1.35" stroke-linecap="round"/>
+          <!-- High Collared Athletic Anime Hero Jacket (Slender V-Torso) -->
+          <path d="M12.2 35.5l2.4-10.2 3.2-2.2h9.4l3.2 2.2 2.4 10.2z" fill="${suit}" stroke="${out}" stroke-width="1.4"/>
+          <path d="M14.6 25.3l4.2 10.2h-6.6zM30.4 25.3l-4.2 10.2h6.6z" fill="${suitShd}" fill-opacity=".6"/>
+          <path d="M15.4 25l14.2 10.2M29.6 25L15.4 35.2" stroke="${xStrap}" stroke-width="1.89"/>
+          <!-- Sleek Angled Grenade Gauntlets at Flanks -->
+          <path d="M7.2 35.2l2.6-8.4 4.2 1.4-2 7zM37.8 35.2l-2.6-8.4-4.2 1.4 2 7z" fill="${gaunt}" stroke="${out}" stroke-width="1.3"/>
+          <path d="M8.6 30.2l4.2 1.3M36.4 30.2l-4.2 1.3" stroke="#e2e8f0" stroke-width="1.5"/>
+          <!-- Neck & Sculpted Pointed Anime Face (V-Jawline) -->
+          <path d="M19.8 22.8h5.4l-.6 3.6h-4.2z" fill="#f5c6a5" stroke="${out}" stroke-width=".9"/>
+          <path d="M16.2 13.8h12.6v5.2c0 3.2-2.8 5.6-6.3 6.2-3.5-.6-6.3-3-6.3-6.2z" fill="#fed7aa" stroke="${out}" stroke-width="1.45"/>
+          <!-- Jagged Hero Eye Mask & Wide Sweeping Orange Flare-Fins -->
+          <path d="M15.6 15.8L7.2 11.4l4.8 6.4zM29.4 15.8l8.4-4.4-4.8 6.4z" fill="${xStrap}" stroke="#7c2d12" stroke-width="1.3"/>
+          <path d="M15.8 14.8h13.4v4.4l-3.8.9-2.9-1.9-2.9 1.9-3.8-.9z" fill="#18181b"/>
+          <!-- Sharp Slanted Crimson Anime Eyes -->
+          <polygon points="17.2,16.8 21.1,18.2 17.5,18.5" fill="#ffffff"/>
+          <circle cx="19.2" cy="17.7" r=".85" fill="#dc2626"/>
+          <polygon points="27.8,16.8 23.9,18.2 27.5,18.5" fill="#ffffff"/>
+          <circle cx="25.8" cy="17.7" r=".85" fill="#dc2626"/>
+          <!-- Cocky Anime Smirk -->
+          <path d="M20 22.3c1.6-.9 3.6-.9 5.2.1" fill="none" stroke="#7c2d12" stroke-width="1.45" stroke-linecap="round"/>
+          <!-- Sharp Forehead Bangs Layer -->
+          <path d="M14.8 14.2l2.6-5.2 2.4 5.4 2.7-6.2 2.7 6.2 2.4-5.4 2.6 5.2-3.4-1.6-1.8 2.4-2.5-3.2-2.5 3.2-1.8-2.4z" fill="${hair}" stroke="${out}" stroke-width="1.3"/>
+          <path d="M20.2 9.4l2.3-2.6 2.3 2.6" fill="none" stroke="${hairHi}" stroke-width="1.3" stroke-linecap="round"/>
+          <!-- Grenade Pins, Belt Pouch Rivets & Explosive Ignition Sparks -->
+          <circle cx="9.2" cy="25.2" r="1.0" fill="#fde047" stroke="${xStrap}" stroke-width=".55"/><circle cx="35.8" cy="25.2" r="1.0" fill="#fde047" stroke="${xStrap}" stroke-width=".55"/>
+          <path d="M13.8 33.2h17.4" stroke="${xStrap}" stroke-width="1.45"/>
+          <rect x="20.8" y="31.8" width="3.4" height="2.4" rx=".5" fill="#fbbf24" stroke="${out}" stroke-width=".75"/>
+          <rect x="9.5" y="35.5" width="26" height="4.8" rx="2.4" fill="${baseRim}" stroke="${xStrap}" stroke-width="1.6"/>`;
+      })(),
+      [DEK]: (() => {
+        // Izuku Midoriya (Deku) — Sharp Anime Character Bust (wild spiky green anime hair, slim V-face, intense emerald eyes, iron jaw-respirator, tattered flowing hero scarf, Full Cowling lightning)
+        const hair    = isW ? "#065f46" : "#022c22";
+        const hairHi  = isW ? "#34d399" : "#10b981";
+        const suit    = isW ? "#ecfdf5" : "#0f172a";
+        const suitShd = isW ? "#a7f3d0" : "#020617";
+        const trim    = isW ? "#0d9488" : "#14b8a6";
+        const scarf   = isW ? "#f59e0b" : "#dc2626";
+        const scarfDk = isW ? "#b45309" : "#7f1d1d";
+        const mask    = isW ? "#cbd5e1" : "#334155";
+        const out     = "#090d16";
+        return `
+          <!-- Full Cowling Emerald Lightning Arcs -->
+          <path d="M6.2 12l3.8 3.6-2.4 3.2 2.2 2.4M38.8 12L35 15.6l2.4 3.2-2.2 2.4M7 31l4-2.4-1.6 4.2M38 31l-4-2.4 1.6 4.2" fill="none" stroke="${hairHi}" stroke-width="1.55" stroke-linecap="round"/>
+          <!-- Wild Layered Dark-Green Anime Hair (Back Silhouette) -->
+          <path d="M12.2 20.5L8.2 16l3.2-2.6-1.8-5.6 6.2 1.6L18.4 4l4.1 3.4L26.6 4l2.6 5.4 6.2-1.6-1.8 5.6L36.8 16l-4 4.5z" fill="${hair}" stroke="${out}" stroke-width="1.4"/>
+          <!-- Athletic High-Collar Hero Shoulders & Flowing Tattered Scarf -->
+          <path d="M11.6 35.5l2.6-9.8 4-2h8.6l4 2 2.6 9.8z" fill="${suit}" stroke="${out}" stroke-width="1.4"/>
+          <path d="M22.5 23.7h4.3l4 2 2.6 9.8H22.5z" fill="${suitShd}" fill-opacity=".42"/>
+          <path d="M17.8 28.5v7M27.2 28.5v7" stroke="${trim}" stroke-width="1.6"/>
+          <!-- Dramatic Flowing Hero Scarf -->
+          <path d="M13.5 24.4c3.5 2.4 14.5 2.4 18 0l2.2 3.2c-5 2.6-17.4 2.6-22.4 0z" fill="${scarf}" stroke="${out}" stroke-width="1.4"/>
+          <path d="M31.2 25.5l7.2 3.4-2.6 4.4-5.4-3.6z" fill="${scarf}" stroke="${scarfDk}" stroke-width="1.3"/>
+          <!-- Slender Sculpted Anime Face & Intense Emerald Eyes -->
+          <path d="M16.4 13.8h12.2v5.4c0 3-2.6 5.2-6.1 5.8-3.5-.6-6.1-2.8-6.1-5.8z" fill="#fed7aa" stroke="${out}" stroke-width="1.45"/>
+          <path d="M17.4 15.9l3.2.8M27.6 15.9l-3.2.8" stroke="${hair}" stroke-width="1.4" stroke-linecap="round"/>
+          <ellipse cx="19.3" cy="18.1" rx="1.7" ry="1.95" fill="#10b981" stroke="#064e3b" stroke-width=".85"/>
+          <ellipse cx="25.7" cy="18.1" rx="1.7" ry="1.95" fill="#10b981" stroke="#064e3b" stroke-width=".85"/>
+          <circle cx="18.9" cy="17.5" r=".6" fill="#ffffff"/><circle cx="25.3" cy="17.5" r=".6" fill="#ffffff"/>
+          <!-- Angular Iron Respirator Mask around Jaw -->
+          <path d="M16.2 21l6.3 1.4 6.3-1.4-1.6 4.4-4.7 1.2-4.7-1.2z" fill="${mask}" stroke="#1e293b" stroke-width="1.45"/>
+          <path d="M19.8 22.4v2.8M22.5 22.8v2.8M25.2 22.4v2.8" stroke="#0f172a" stroke-width="1.45"/>
+          <!-- Pointed Anime Green Bangs Falling Over Forehead -->
+          <path d="M14.4 14.5l2.4-5 2.2 4.6 3.5-5.6 3.5 5.6 2.2-4.6 2.4 5-3.4-1.4-2 3-2.7-3.4-2.7 3.4-2-3z" fill="${hair}" stroke="${out}" stroke-width="1.3"/>
+          <path d="M17.5 8.8l2 2.4M27.5 8.8l-2 2.4" stroke="${hairHi}" stroke-width="1.4" stroke-linecap="round"/>
+          <!-- Hero Belt Buckles, Full Cowling Sparks & Collar Rivets -->
+          <path d="M13.8 32.8h17.4" stroke="${scarf}" stroke-width="1.5"/>
+          <rect x="20.6" y="31.4" width="3.8" height="2.6" rx=".6" fill="#fbbf24" stroke="${out}" stroke-width=".75"/>
+          <circle cx="8.2" cy="23.2" r=".9" fill="${hairHi}"/><circle cx="36.8" cy="23.2" r=".9" fill="${hairHi}"/>
+          <rect x="9.5" y="35.5" width="26" height="4.8" rx="2.4" fill="${baseRim}" stroke="${hairHi}" stroke-width="1.6"/>`;
+      })(),
+      [SHG]: (() => {
+        // Tomura Shigaraki — Sharp Anime Villain Bust (gaunt V-face, jagged silver-blue anime hair, piercing crimson eye peeking through realistic slender Father-hand gripping face, tattered dark coat & purple decay veins)
+        const hair    = isW ? "#e2e8f0" : "#475569";
+        const hairHi  = isW ? "#ffffff" : "#94a3b8";
+        const coat    = isW ? "#cbd5e1" : "#111827";
+        const coatShd = isW ? "#94a3b8" : "#020617";
+        const vein    = isW ? "#9333ea" : "#d946ef";
+        const hand    = isW ? "#f8fafc" : "#cbd5e1";
+        const out     = "#090d16";
+        return `
+          <!-- Purple Decay Crack Energy -->
+          <path d="M6.2 14l4.4 2.8-2 4.2M38.8 14l-4.4 2.8 2 4.2M6.8 32l4.8-3.4M38.2 32l-4.8-3.4" fill="none" stroke="${vein}" stroke-width="1.55" stroke-linecap="round"/>
+          <!-- Long Jagged Flowing Anime Villain Hair -->
+          <path d="M11 25.5L8.2 17l3.2-2.2-1.8-6 6 2L19 4.5l3.5 3.6L26 4.5l3.4 6.3 6-2-1.8 6 3.2 2.2-2.8 8.5z" fill="${hair}" stroke="${out}" stroke-width="1.4"/>
+          <!-- Tattered High-Collar Coat (Sleek Anime Shoulders) -->
+          <path d="M10.5 35.5l2.8-10.4 4.2-2h10l4.2 2 2.8 10.4z" fill="${coat}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M22.5 23.1h5l4.2 2 2.8 10.4H22.5z" fill="${coatShd}" fill-opacity=".55"/>
+          <path d="M16.5 23.2l6 12.3 6-12.3" fill="none" stroke="${vein}" stroke-width="1.6"/>
+          <!-- Gaunt Slender Anime Face & Intense Piercing Crimson Eyes -->
+          <path d="M16.4 13.4h12.2v6.2c0 3-2.6 5.2-6.1 5.8-3.5-.6-6.1-2.8-6.1-5.8z" fill="#e2e8f0" stroke="${out}" stroke-width="1.45"/>
+          <path d="M17.4 16.5l3.4.9M27.6 16.5l-3.4.9" stroke="#334155" stroke-width="1.4" stroke-linecap="round"/>
+          <ellipse cx="19.3" cy="18.2" rx="1.6" ry="1.2" fill="#dc2626"/>
+          <ellipse cx="25.7" cy="18.2" rx="1.6" ry="1.2" fill="#dc2626"/>
+          <circle cx="19.3" cy="18.1" r=".48" fill="#fef08a"/><circle cx="25.7" cy="18.1" r=".48" fill="#fef08a"/>
+          <!-- Iconic Slender Disembodied Father-Hand Clutching Face (Splayed Fingers Over Nose/Cheeks) -->
+          <path d="M20.6 27.6l-.4-3.8-3.8-4.8 1.2-1.2 2.9 3.6-.8-5.4 1.5-.3 1.2 4.8 1.1-5.2 1.5.2-.6 5.2 2.6-3.8 1.3 1-3.4 5.2-.4 4.5z" fill="${hand}" stroke="#334155" stroke-width="1.3"/>
+          <path d="M20.8 24.4h3.4" stroke="#64748b" stroke-width=".85"/>
+          <!-- Forehead Hair Strands -->
+          <path d="M14.2 14.5l3.2-6 2.6 5.2 2.5-5.6 2.5 5.6 2.6-5.2 3.2 6-4.2-2-4.1 2-4.1-2z" fill="${hair}" stroke="${out}" stroke-width="1.3"/>
+          <path d="M15.8 10.6l2.4 2.4M29.2 10.6l-2.4 2.4" stroke="${hairHi}" stroke-width="1.3" stroke-linecap="round"/>
+          <!-- Cracked Purple Decay Veins Along Coat & Shoulders -->
+          <path d="M13.2 27.4l2.8 2.4-1.6 3.6M31.8 27.4l-2.8 2.4 1.6 3.6M18.6 31.8l3.9 2.4 3.9-2.4" fill="none" stroke="${vein}" stroke-width="1.05" stroke-opacity=".85" stroke-linecap="round"/>
+          <circle cx="7.4" cy="22.6" r=".85" fill="${vein}"/><circle cx="37.6" cy="22.6" r=".85" fill="${vein}"/>
+          <rect x="9.5" y="35.5" width="26" height="4.8" rx="2.4" fill="${baseRim}" stroke="${vein}" stroke-width="1.6"/>`;
+      })(),
+      [FF]: (() => {
+        const helm    = isW ? "#f8fafc" : "#1e293b";
+        const helmShd = isW ? "#cbd5e1" : "#0f172a";
+        const shield  = isW ? "#ef4444" : "#eab308";
+        const coat    = isW ? "#f1f5f9" : "#18181b";
+        const coatShd = isW ? "#cbd5e1" : "#090d16";
+        const stripe  = isW ? "#dc2626" : "#facc15";
+        const out     = "#090d16";
+        return `
+          <!-- Crossed Steel Rescue Fire-Axe & Halligan Bar Behind Shoulders -->
+          <path d="M7.0 9.6l7.8 9.2M38.0 9.6l-7.8 9.2" stroke="#92400e" stroke-width="2.1" stroke-linecap="round"/>
+          <path d="M4.6 8.2l3.8-2.6 2.0 3.8-3.8 2.4z" fill="#cbd5e1" stroke="${out}" stroke-width="1.05"/>
+          <path d="M40.4 8.2l-3.8-2.6-2.0 3.8 3.8 2.4z" fill="#ef4444" stroke="${out}" stroke-width="1.05"/>
+          <!-- High-Pressure Hydro-Mist Water Jets Flanking Both Sides -->
+          <path d="M2.6 26.0c2.6-2.0 4.4-2.0 6.2 0M2.6 29.0c2.6 0 4.4 0 6.2 0M2.6 32.0c2.6 1.8 4.4 1.8 6.2 0" fill="none" stroke="#38bdf8" stroke-width="1.45" stroke-linecap="round"/>
+          <path d="M42.4 26.0c-2.6-2.0-4.4-2.0-6.2 0M42.4 29.0c-2.6 0-4.4 0-6.2 0M42.4 32.0c-2.6 1.8-4.4 1.8-6.2 0" fill="none" stroke="#38bdf8" stroke-width="1.45" stroke-linecap="round"/>
+          <circle cx="4.2" cy="24.0" r=".85" fill="#e0f2fe"/><circle cx="40.8" cy="24.0" r=".85" fill="#e0f2fe"/>
+          <!-- Traditional Sculpted Ridged Firefighter Helmet & Sweeping Brim -->
+          <path d="M8.4 15.8C9.8 7.4 15.4 3.4 22.5 3.4s12.7 4.0 14.1 12.4l3.6 2.6H4.8z" fill="${helm}" stroke="${out}" stroke-width="1.5"/>
+          <path d="M22.5 3.4c7.1 0 12.7 4.0 14.1 12.4l3.6 2.6H22.5z" fill="${helmShd}" fill-opacity=".44"/>
+          <path d="M12.4 14.2c1.2-5.4 4.8-8.8 10.1-8.8s8.9 3.4 10.1 8.8" fill="none" stroke="${stripe}" stroke-width="1.25"/>
+          <!-- Brass Eagle-Crest & Detailed Maltese-Cross Frontispiece Shield -->
+          <path d="M18.6 5.4h7.8l1.2 7.2-5.1 2.8-5.1-2.8z" fill="${shield}" stroke="${out}" stroke-width="1.35"/>
+          <path d="M22.5 7.4v5.2M20.0 10.0h5.0" stroke="#fef08a" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="22.5" cy="10.0" r="1.05" fill="#ffffff"/>
+          <!-- Curved Polycarbonate Visor, Eyes & SCBA Breathing Respirator Mask -->
+          <rect x="15.0" y="17.8" width="15.0" height="7.6" rx="2.6" fill="#fed7aa" stroke="${out}" stroke-width="1.3"/>
+          <circle cx="19.6" cy="20.2" r="1.05" fill="#0f172a"/><circle cx="25.4" cy="20.2" r="1.05" fill="#0f172a"/>
+          <rect x="15.0" y="17.8" width="15.0" height="4.2" rx="1.2" fill="#38bdf8" fill-opacity=".68" stroke="#0284c7" stroke-width="1.2"/>
+          <path d="M16.8 18.8l5.0 1.4" stroke="#ffffff" stroke-width="1.25" stroke-linecap="round"/>
+          <!-- SCBA Respirator Cup & Corrugated Air Hose -->
+          <path d="M18.6 22.0h7.8l-.8 3.6-3.1 1.0-3.1-1.0z" fill="#334155" stroke="${out}" stroke-width="1.1"/>
+          <path d="M26.0 24.4c3.4 1.2 4.8 4.2 4.4 8.2" fill="none" stroke="#1e293b" stroke-width="2.1" stroke-linecap="round"/>
+          <path d="M26.0 24.4c3.4 1.2 4.8 4.2 4.4 8.2" fill="none" stroke="#64748b" stroke-width=".95" stroke-dasharray="1.3 1.3"/>
+          <!-- Heavy Turnout Bunker Coat with Dual Hi-Vis Stripes, Storm Flap, Radio Mic & Clasps -->
+          <path d="M10.4 25.4h24.2l3.0 10.2H7.4z" fill="${coat}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M22.5 25.4h12.1l3.0 10.2H22.5z" fill="${coatShd}" fill-opacity=".38"/>
+          <path d="M9.4 28.8h26.2M8.2 32.8h28.6" stroke="${stripe}" stroke-width="2.15"/>
+          <path d="M9.4 28.8h26.2M8.2 32.8h28.6" stroke="#fef08a" stroke-width=".65" stroke-opacity=".85"/>
+          <path d="M22.5 25.4v10.2" stroke="#475569" stroke-width="1.6"/>
+          <rect x="20.4" y="27.4" width="4.2" height="2.2" rx=".6" fill="#cbd5e1" stroke="${out}" stroke-width=".8"/>
+          <rect x="20.4" y="31.4" width="4.2" height="2.2" rx=".6" fill="#cbd5e1" stroke="${out}" stroke-width=".8"/>
+          <!-- Dual Brass Hydro-Nozzles -->
+          <circle cx="8.6" cy="29.0" r="2.5" fill="#38bdf8" stroke="#0369a1" stroke-width="1.35"/>
+          <circle cx="8.6" cy="29.0" r="1.0" fill="#ffffff"/>
+          <circle cx="36.4" cy="29.0" r="2.5" fill="#38bdf8" stroke="#0369a1" stroke-width="1.35"/>
+          <circle cx="36.4" cy="29.0" r="1.0" fill="#ffffff"/>
+          <!-- Pedestal Base -->
+          <rect x="8.2" y="35.6" width="28.6" height="5.2" rx="2.6" fill="${baseRim}" stroke="#0284c7" stroke-width="1.6"/>
+          <path d="M11.2 38.2h22.6" stroke="#38bdf8" stroke-width=".95"/>`;
+      })(),
+      [WCH]: (() => {
+        // Refined Witch — sleek sculpted chin, curled pointed witch hat with folds, luminous arcane orb
+        const hat = isW ? "#ede9fe" : "#18181b";
+        const hatShd = isW ? "#c4b5fd" : "#090d16";
+        const band = isW ? "#8b5cf6" : "#9333ea";
+        const hair = isW ? "#a78bfa" : "#1e1b4b";
+        const robe = isW ? "#f5f3ff" : "#3b0764";
+        const robeShd = isW ? "#ddd6fe" : "#240442";
+        const robeTrim = isW ? "#7c3aed" : "#c084fc";
+        const orb = isW ? "#38bdf8" : "#e879f9";
+        const out = "#090d16";
+        return `
+          <!-- Curled Pointed Witch Hat with Creased Tip & Golden Buckle -->
+          <path d="M5.6 17.6c4.5-1.2 8.2-2.2 10.4-3.4l2.4-7.8c2.6-2.8 6.4-2.8 9.2-.4l-1.8 2.8 3.2 5.4c2.4 1.2 5.8 2.2 10.4 3.4-9.8 1.6-24 1.6-33.8 0z" fill="${hat}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M22.5 4.4l5.1 1.6-1.8 2.8 3.2 5.4c2.4 1.2 5.8 2.2 10.4 3.4-5.2.9-11.2 1.2-16.9 1.2z" fill="${hatShd}" fill-opacity=".42"/>
+          <path d="M15.4 14.4c4.4 1 9.8 1 14.2 0" fill="none" stroke="${band}" stroke-width="2.06"/>
+          <rect x="20.6" y="13.2" width="3.8" height="2.8" rx=".6" fill="none" stroke="#fbbf24" stroke-width="1.3"/>
+          <!-- Flowing Hair & Sleek Tapered Anime-Fantasy Face -->
+          <path d="M14.2 17.6c-2 4-2.2 8-1.2 11.2h19c1-3.2.8-7.2-1.2-11.2z" fill="${hair}" stroke="${out}" stroke-width="1.3"/>
+          <path d="M17.2 17.4h10.6v4.6c0 2.6-2.3 4.6-5.3 5.2-3-.6-5.3-2.6-5.3-5.2z" fill="#fef3c7" stroke="${out}" stroke-width="1.4"/>
+          <path d="M18.4 19.6l2.4.5M26.6 19.6l-2.4.5" stroke="#4c1d95" stroke-width="1.35" stroke-linecap="round"/>
+          <circle cx="19.8" cy="20.8" r="1.25" fill="#7c3aed"/><circle cx="25.2" cy="20.8" r="1.25" fill="#7c3aed"/>
+          <circle cx="19.5" cy="20.4" r=".4" fill="#ffffff"/><circle cx="24.9" cy="20.4" r=".4" fill="#ffffff"/>
+          <path d="M20.9 24c1 .7 2.2.7 3.2 0" fill="none" stroke="#9333ea" stroke-width="1.3" stroke-linecap="round"/>
+          <!-- Layered High-Collar Arcane Cloak & Levitating Hex Orb -->
+          <path d="M12.2 26.8l3.2-1.4h14.2l3.2 1.4 2.4 8.7H9.8z" fill="${robe}" stroke="${robeTrim}" stroke-width="1.45"/>
+          <path d="M22.5 25.4h7.1l3.2 1.4 2.4 8.7H22.5z" fill="${robeShd}" fill-opacity=".46"/>
+          <path d="M17.8 25.8l4.7 6.8 4.7-6.8" fill="none" stroke="#fbbf24" stroke-width="1.3"/>
+          <circle cx="36" cy="24" r="3.6" fill="${orb}" stroke="#f3e8ff" stroke-width="1.3"/>
+          <path d="M34.5 22.8a1.9 1.9 0 0 1 2.1-.7" fill="none" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/>
+          <path d="M36 18.6v-2M39.9 24h2M36 29.4v2" stroke="${orb}" stroke-width="1.35" stroke-linecap="round"/>
+          <!-- Arcane Crescent Moon Hat Pin, Robe Trim & Floating Hex Motes -->
+          <path d="M11.4 33.2h22.2M15.4 28.6l2.0 6.6M29.6 28.6l-2.0 6.6" stroke="#fbbf24" stroke-width=".9" stroke-opacity=".78"/>
+          <circle cx="32.4" cy="19.6" r=".85" fill="${orb}"/><circle cx="39.8" cy="28.4" r=".8" fill="#fbbf24"/><circle cx="9.6" cy="22.8" r=".85" fill="${orb}"/>
+          <rect x="9.5" y="35.5" width="26" height="4.8" rx="2.4" fill="${baseRim}" stroke="${robeTrim}" stroke-width="1.6"/>`;
+      })(),
+      [MAN]: (() => {
+        const hair     = isW ? "#78350f" : "#18181b";
+        const hairHi   = isW ? "#d97706" : "#475569";
+        const cloak    = isW ? "#1d4ed8" : "#0f172a";
+        const cloakShd = isW ? "#1e3a8a" : "#020617";
+        const tunic    = isW ? "#3b82f6" : "#1e293b";
+        const tunicShd = isW ? "#2563eb" : "#111827";
+        const leather  = isW ? "#92400e" : "#451a03";
+        const collar   = isW ? "#f8fafc" : "#cbd5e1";
+        const out      = "#090d16";
+        return `
+          <!-- Steel Vanguard Sword Pommel & Crossguard Rising Over Shoulder -->
+          <path d="M31.6 9.0l3.6-4.4 2.2 1.8-3.6 4.4z" fill="${leather}" stroke="${out}" stroke-width="1.15"/>
+          <circle cx="36.6" cy="5.2" r="1.5" fill="#fbbf24" stroke="${out}" stroke-width=".9"/>
+          <path d="M29.4 7.6l5.4 4.4" stroke="#cbd5e1" stroke-width="2.1" stroke-linecap="round"/>
+          <!-- Broad Draped Traveler Cloak & Layered Leather Pauldrons -->
+          <path d="M7.6 35.6l2.6-10.2 5.4-2.8h13.8l5.4 2.8 2.6 10.2z" fill="${cloak}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M22.5 22.6h6.9l5.4 2.8 2.6 10.2H22.5z" fill="${cloakShd}" fill-opacity=".46"/>
+          <!-- Stitched Leather Shoulder Guards with Brass Clasps -->
+          <path d="M9.6 26.2c1.6-2.8 4.4-4.0 7.4-3.4l-1.0 5.4-7.2 1.0zM35.4 26.2c-1.6-2.8-4.4-4.0-7.4-3.4l1.0 5.4 7.2 1.0z" fill="${leather}" stroke="${out}" stroke-width="1.25"/>
+          <circle cx="14.4" cy="25.6" r="1.1" fill="#fbbf24" stroke="${out}" stroke-width=".65"/>
+          <circle cx="30.6" cy="25.6" r="1.1" fill="#fbbf24" stroke="${out}" stroke-width=".65"/>
+          <!-- Tailored Medieval Gambeson Tunic, Laced Chest & Belt -->
+          <path d="M13.2 24.4h18.6l1.8 11.2H11.4z" fill="${tunic}" stroke="${out}" stroke-width="1.3"/>
+          <path d="M22.5 24.4h9.3l1.8 11.2H22.5z" fill="${tunicShd}" fill-opacity=".45"/>
+          <path d="M17.8 23.8l4.7 5.2 4.7-5.2" fill="${collar}" stroke="${out}" stroke-width="1.25"/>
+          <path d="M20.4 26.0l4.2 2.0M24.6 26.0l-4.2 2.0" stroke="${leather}" stroke-width="1.05" stroke-linecap="round"/>
+          <!-- Crossed Baldric Strap, Studded Belt & Ornate Gold Buckle -->
+          <path d="M14.0 24.8l16.4 8.2" stroke="${leather}" stroke-width="1.75" stroke-linecap="round"/>
+          <path d="M11.6 32.2h21.8" stroke="${leather}" stroke-width="2.1"/>
+          <rect x="20.4" y="30.8" width="4.2" height="2.8" rx=".6" fill="#fbbf24" stroke="${out}" stroke-width=".9"/>
+          <circle cx="22.5" cy="32.2" r=".6" fill="${out}"/>
+          <!-- Windswept Layered Hair & Warm Expressive Heroic Face -->
+          <path d="M14.2 14.0c-.4-5.8 3.4-9.2 8.3-9.2s8.7 3.4 8.3 9.2l1.2 2.6-2.4 1.6H15.4l-2.4-1.6z" fill="${hair}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M16.6 8.2c2.8-2.0 7.4-2.0 11.4.8M18.4 6.2l2.4 1.8" fill="none" stroke="${hairHi}" stroke-width="1.3" stroke-linecap="round"/>
+          <path d="M15.8 12.6h13.4v6.4c0 3.6-3.0 6.0-6.7 6.4-3.7-.4-6.7-2.8-6.7-6.4z" fill="#fed7aa" stroke="${out}" stroke-width="1.35"/>
+          <path d="M16.6 19.6c1.6 3.4 10.2 3.4 11.8 0-.8 2.6-3.0 4.6-5.9 5.0-2.9-.4-5.1-2.4-5.9-5.0z" fill="#f59e0b" fill-opacity=".18"/>
+          <!-- Forehead Hair Locks -->
+          <path d="M14.8 13.0l3.0-3.4 2.4 2.8 3.2-3.4 3.0 2.8 3.8-1.6-.6 3.2-3.6-1.0-2.8 1.8-3.0-1.8-2.8 1.6z" fill="${hair}" stroke="${out}" stroke-width="1.0"/>
+          <!-- Determined Eyes, Eyebrows & Confident Smile -->
+          <path d="M17.4 15.6l3.2.5M27.6 15.6l-3.2.5" stroke="${hair}" stroke-width="1.35" stroke-linecap="round"/>
+          <circle cx="19.2" cy="17.5" r="1.25" fill="#1e293b"/><circle cx="25.8" cy="17.5" r="1.25" fill="#1e293b"/>
+          <circle cx="18.8" cy="17.1" r=".42" fill="#ffffff"/><circle cx="25.4" cy="17.1" r=".42" fill="#ffffff"/>
+          <path d="M20.0 21.4c1.6 1.3 3.4 1.3 5.0 0" fill="none" stroke="#9a3412" stroke-width="1.4" stroke-linecap="round"/>
+          <!-- Beveled Stone-Rim Pedestal -->
+          <rect x="8.2" y="35.6" width="28.6" height="5.2" rx="2.6" fill="${baseRim}" stroke="${baseStroke}" stroke-width="1.6"/>
+          <path d="M11.0 38.2h23.0" stroke="#fbbf24" stroke-width=".9" stroke-opacity=".75"/>`;
+      })(),
+      [WIZ]: (() => {
+        // Refined Wizard — crisper conical star-hat, wiser sculpted brow & layered silver beard, ornate polymoph staff
+        const hat = isW ? "#f8fafc" : "#1e1b4b";
+        const hatShd = isW ? "#cbd5e1" : "#0f172a";
+        const robe = isW ? "#f1f5f9" : "#0f172a";
+        const robeShd = isW ? "#cbd5e1" : "#020617";
+        const trim = isW ? "#0284c7" : "#6366f1";
+        const beard = isW ? "#ffffff" : "#cbd5e1";
+        const orb = isW ? "#fde047" : "#38bdf8";
+        const out = "#090d16";
+        return `
+          <!-- Tall Star-Embroidered Wizard Hat -->
+          <path d="M7.6 17.6c8.4-1.2 21.4-1.2 28.8 0l-7.2-3.8L23.4 3.4l-1.8 0-5.8 10.4z" fill="${hat}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M22.5 3.4l6.7 10.4 7.2 3.8c-4.5-.6-9.2-.9-13.9-.9z" fill="${hatShd}" fill-opacity=".42"/>
+          <path d="M16 14.2c4.2.8 8.8.8 13 0" fill="none" stroke="#fbbf24" stroke-width="1.6"/>
+          <polygon points="22.5,7.2 23.1,8.9 24.9,9.1 23.5,10.2 23.9,11.9 22.5,11 21.1,11.9 21.5,10.2 20.1,9.1 21.9,8.9" fill="${orb}"/>
+          <!-- Face, Sharp Eyebrows & Layered Flowing Beard -->
+          <path d="M17.2 17.4h10.6v4.8c0 2-2.2 3.2-5.3 3.2s-5.3-1.2-5.3-3.2z" fill="#fed7aa" stroke="${out}" stroke-width="1.4"/>
+          <path d="M18.2 18.6l2.8.7M26.8 18.6l-2.8.7" stroke="${beard}" stroke-width="1.45" stroke-linecap="round"/>
+          <circle cx="19.8" cy="20.1" r="1.15" fill="${trim}"/><circle cx="25.2" cy="20.1" r="1.15" fill="${trim}"/>
+          <path d="M11.6 24.4l3-1.4h15.8l3 1.4 2.2 11.1H9.4z" fill="${robe}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M22.5 23h7.9l3 1.4 2.2 11.1H22.5z" fill="${robeShd}" fill-opacity=".4"/>
+          <path d="M14.2 24.8l3.2 10.7M30.8 24.8l-3.2 10.7" stroke="${trim}" stroke-width="1.6"/>
+          <path d="M16.2 21.6l6.3 12.6 6.3-12.6-3.4 1.1-2.9-1.3-2.9 1.3z" fill="${beard}" stroke="#475569" stroke-width="1.4"/>
+          <path d="M20.2 24.2l1.2 6.8M24.8 24.2l-1.2 6.8" stroke="#94a3b8" stroke-width=".9" stroke-linecap="round"/>
+          <!-- Carved Polymorph Staff & Radiant Crystal Orb -->
+          <path d="M36.8 13.6v21.9" stroke="#92400e" stroke-width="1.89" stroke-linecap="round"/>
+          <path d="M34.6 13.8c1.4 1 3 1 4.4 0" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="36.8" cy="11" r="3.6" fill="${orb}" stroke="#f59e0b" stroke-width="1.35"/>
+          <path d="M35.3 9.8a1.9 1.9 0 0 1 2.1-.7" fill="none" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/>
+          <!-- Sparkling Polymorph Runes & Robe Gold Embroidery -->
+          <path d="M12.4 33.4h20.2M13.4 26.8l2.2 8.2M31.6 26.8l-2.2 8.2" stroke="#fbbf24" stroke-width=".9" stroke-opacity=".8"/>
+          <circle cx="33.2" cy="7.4" r=".9" fill="${orb}"/><circle cx="40.4" cy="13.8" r=".85" fill="#fbbf24"/><circle cx="11.2" cy="10.2" r=".85" fill="${orb}"/>
+          <rect x="9.5" y="35.5" width="26" height="4.8" rx="2.4" fill="${baseRim}" stroke="${trim}" stroke-width="1.6"/>`;
+      })(),
+      [SAM]: (() => {
+        // Samurai Warlord (Inspired by Yasuke reference image_ea0b65.jpg + WEARING FIERCE MENPO ONI WAR MASK!)
+        const helm     = isW ? "#f1f5f9" : "#18181b";
+        const helmShd  = isW ? "#cbd5e1" : "#090d16";
+        const armor    = isW ? "#e2e8f0" : "#1f2937";
+        const armorDk  = isW ? "#94a3b8" : "#0f172a";
+        const gold     = isW ? "#d97706" : "#fbbf24";
+        const goldHi   = isW ? "#fef08a" : "#fde047";
+        const crimson  = isW ? "#dc2626" : "#b91c1c";
+        const maskFill = isW ? "#334155" : "#111827";
+        const out      = "#090d16";
+        return `
+          <!-- Huge Sweeping Curved Kabuto Bull Horns (Kuwagata — Signature Yasuke Silhouette) -->
+          <path d="M18.2 11.4C11.2 10.6 7 7.4 5.2 3.2c4.4 2.4 8.4 4.2 14.2 4.8zM26.8 11.4c7-.8 11.2-4 13-8.2-4.4 2.4-8.4 4.2-14.2 4.8z" fill="${isW ? "#cbd5e1" : "#475569"}" stroke="${out}" stroke-width="1.3"/>
+          <!-- Inner Golden Crescent Horns & Ornate Dragon Maedate Crest -->
+          <path d="M19.2 9.2C16.8 7.6 16 5.2 16.6 2.8c1.2 2 2.4 3.4 4.4 4.2zM25.8 9.2c2.4-1.6 3.2-4 2.6-6.4-1.2 2-2.4 3.4-4.4 4.2z" fill="${gold}" stroke="${out}" stroke-width="1.25"/>
+          <!-- Ridged Kabuto Helmet Bowl & Wide Studded Fukigaeshi Ear Flaps -->
+          <path d="M13.2 14.8c.4-5.4 4.2-8.2 9.3-8.2s8.9 2.8 9.3 8.2H13.2z" fill="${helm}" stroke="${out}" stroke-width="1.4"/>
+          <path d="M13 13.4l-4.2-1.8-1.4 4.4 4.8 1.6zM32 13.4l4.2-1.8 1.4 4.4-4.8 1.6z" fill="${crimson}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M8.6 14.6l3.4 1.1M36.4 14.6l-3.4 1.1" stroke="${goldHi}" stroke-width="1.3"/>
+          <polygon points="22.5,5.8 25.2,9.8 22.5,12.4 19.8,9.8" fill="${gold}" stroke="${out}" stroke-width="1.3"/>
+          <circle cx="22.5" cy="9.4" r="1.1" fill="#ef4444"/>
+          <!-- Helmet Brow Visor (Mabizashi) -->
+          <path d="M12.2 14.4c5.4-1.2 15.2-1.2 20.6 0l.8 1.8c-6-1-16.2-1-22.2 0z" fill="${helmShd}" stroke="${out}" stroke-width="1.4"/>
+          <!-- Shadowed Fierce Samurai Eyes Under Visor -->
+          <path d="M15.4 15.8h14.2v3.6H15.4z" fill="#090d16"/>
+          <path d="M17.2 17.6l3.2.7M27.8 17.6l-3.2.7" stroke="${goldHi}" stroke-width="1.6" stroke-linecap="round"/>
+          <!-- FIERCE SCULPTED SAMURAI MENPO / ONI WAR MASK (Covering Cheeks, Nose & Jaw!) -->
+          <path d="M14.8 18.6l3.6 1.2 4.1-.8 4.1.8 3.6-1.2-.8 5.2-6.9 2.6-6.9-2.6z" fill="${maskFill}" stroke="${out}" stroke-width="1.3"/>
+          <path d="M16.2 19.6l2.4 1.8M28.8 19.6l-2.4 1.8" stroke="${gold}" stroke-width="1.3"/>
+          <!-- Metallic Oni Scowl & Fangs on the Menpo Mask -->
+          <path d="M19 23.2c1.6-1.2 5.4-1.2 7 0" fill="none" stroke="${crimson}" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="19.6,23 20.4,21.5 21.1,22.9" fill="${goldHi}"/>
+          <polygon points="25.4,23 24.6,21.5 23.9,22.9" fill="${goldHi}"/>
+          <!-- Broad Layered Sode Shoulder Pauldrons & Armored Do Cuirass -->
+          <path d="M6.4 30.8l2.6-6.8 5.8-1.4v8.2zM38.6 30.8l-2.6-6.8-5.8-1.4v8.2z" fill="${armor}" stroke="${out}" stroke-width="1.3"/>
+          <path d="M7.6 26.6h6.4M7 29h7M37.4 26.6H31M38 29h-7" stroke="${gold}" stroke-width="1.45"/>
+          <path d="M13 24.6h19l1.8 10.9H11.2z" fill="${armor}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M22.5 24.6H32l1.8 10.9H22.5z" fill="${armorDk}" fill-opacity=".5"/>
+          <!-- Central Golden Floral Mon Medallion & Crimson Waist Obi Sash -->
+          <circle cx="22.5" cy="29.8" r="3.4" fill="${gold}" stroke="${out}" stroke-width="1.35"/>
+          <circle cx="22.5" cy="29.8" r="1.2" fill="#06b6d4"/>
+          <path d="M11.6 33.4h21.8" stroke="${crimson}" stroke-width="2.06"/>
+          <!-- Upright Wrapped Katana Hilt (Tsuka) & Tsuba Guard Gripped Across Chest (Yasuke Pose!) -->
+          <path d="M27.6 15.6l2.4-.4 3.4 19.6-2.4.4z" fill="${gold}" stroke="${out}" stroke-width="1.4"/>
+          <path d="M28.4 17.5l1.6 1.4M28.8 20.2l1.6 1.4M29.2 22.9l1.6 1.4" stroke="${out}" stroke-width="1.3"/>
+          <path d="M27.2 26.2l6.2-1.1" stroke="${goldHi}" stroke-width="1.89" stroke-linecap="round"/>
+          <rect x="9" y="35.5" width="27" height="5" rx="2.5" fill="${baseRim}" stroke="${crimson}" stroke-width="1.6"/>`;
+      })(),
+      [UB1]: (() => {
+        // COMMANDER BOSS: Undyne the Undying — Towering Armored Boss Valkyrie with Blazing Determination Aura, Massive Triple-Spiked Wing Pauldrons, Glowing Heart Chest Core, Eye-Beam Flare & Energy Spear!
+        const aura     = isW ? "#38bdf8" : "#f43f5e";
+        const auraHi   = isW ? "#e0f2fe" : "#fda4af";
+        const auraGold = isW ? "#fde047" : "#c084fc";
+        const hair     = isW ? "#dc2626" : "#9f1239";
+        const hairHi   = isW ? "#f87171" : "#fb7185";
+        const skin     = isW ? "#38bdf8" : "#1d4ed8";
+        const skinShd  = isW ? "#0284c7" : "#1e1b4b";
+        const plate    = isW ? "#334155" : "#090d16";
+        const plateHi  = isW ? "#e2e8f0" : "#334155";
+        const plateRim = isW ? "#f8fafc" : "#fb7185";
+        const cape     = isW ? "#0369a1" : "#4c0519";
+        const heart    = isW ? "#ffffff" : "#fff1f2";
+        const heartRim = isW ? "#38bdf8" : "#f43f5e";
+        const out      = "#05070d";
+        return `
+          <!-- Boss-Tier Determination Energy Halo & Crackling Lightning Crown -->
+          <circle cx="22.5" cy="18.6" r="18.2" fill="none" stroke="${aura}" stroke-width="1.2" stroke-dasharray="3.4 2.4" stroke-opacity=".82"/>
+          <path d="M3.2 25.0L1.4 17.5l4.4-4.2L3.4 7.2M41.8 25.0l1.8-7.5-4.4-4.2 2.4-6.1" fill="none" stroke="${aura}" stroke-width="1.5" stroke-linecap="round"/>
+          <!-- Dramatic Billowing Boss War-Cape Framing Silhouette -->
+          <path d="M12.2 18.8L4.8 36.2h35.4l-7.4-17.4z" fill="${cape}" stroke="${out}" stroke-width="1.35"/>
+          <path d="M8.6 28.4l2.8 7.8M36.4 28.4l-2.8 7.8" stroke="${aura}" stroke-width="1.05" stroke-opacity=".75"/>
+          <!-- Wild Blazing Crimson Ponytail Sweeping High Across Top-Left -->
+          <path d="M23.8 7.4C19.2 1.8 11.4 1.2 2.6 3.6c4.8 1.6 7.4 2.8 4.4 5.2 5.4-1.2 10.2-1.4 15.6 1.4z" fill="${hair}" stroke="${out}" stroke-width="1.4"/>
+          <path d="M8.6 4.8c5.0-1.0 9.6-.4 13.4 1.4M6.2 7.2c4.2-.8 8.0-.6 11.6.6" fill="none" stroke="${hairHi}" stroke-width="1.15" stroke-linecap="round"/>
+          <!-- HUGE Triple-Bladed Winged Boss Shoulder Pauldrons (Imposing Wide Silhouette!) -->
+          <path d="M16.2 18.8L2.8 11.2l5.2 6.4-5.6-1.0 7.2 5.2-4.2 1.2 10.6 3.0z" fill="${plate}" stroke="${plateRim}" stroke-width="1.35"/>
+          <path d="M28.8 18.8l13.4-7.6-5.2 6.4 5.6-1.0-7.2 5.2 4.2 1.2-10.6 3.0z" fill="${plate}" stroke="${plateRim}" stroke-width="1.35"/>
+          <path d="M7.0 14.8l8.2 4.8M38.0 14.8l-8.2 4.8M6.6 19.6l8.6 2.8M38.4 19.6l-8.6 2.8" stroke="${aura}" stroke-width="1.05" stroke-linecap="round"/>
+          <!-- Heavy Dark-Steel Armored Torso, High Gorget Collar & Flared War-Tassets -->
+          <path d="M14.2 18.8h16.6l3.0 16.2H11.2z" fill="${plate}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M15.4 18.8l7.1 13.4 7.1-13.4" fill="none" stroke="${plateHi}" stroke-width="1.2"/>
+          <path d="M12.2 30.2l-3.0 5.0h6.6l1.4-5.0zM32.8 30.2l3.0 5.0h-6.6l-1.4-5.0z" fill="${plate}" stroke="${plateRim}" stroke-width="1.2"/>
+          <!-- GIANT Radiant Glowing Determination HEART Core Framed in Dark Armor (Maximum Contrast!) -->
+          <path d="M22.5 31.6c-4.8-3.4-7.0-6.0-7.0-8.6 0-2.0 1.6-3.5 3.6-3.5 1.4 0 2.7.8 3.4 2.0.7-1.2 2.0-2.0 3.4-2.0 2.0 0 3.6 1.5 3.6 3.5 0 2.6-2.2 5.2-7.0 8.6z" fill="${heart}" stroke="${heartRim}" stroke-width="1.7"/>
+          <path d="M22.5 28.8c-2.6-1.9-3.8-3.4-3.8-4.9 0-1.0.8-1.8 1.8-1.8.8 0 1.5.5 2.0 1.2.5-.7 1.2-1.2 2.0-1.2 1.0 0 1.8.8 1.8 1.8 0 1.5-1.2 3.0-3.8 4.9z" fill="${aura}" fill-opacity=".42"/>
+          <!-- Armored Spiked Boss Gauntlets with Heart-Seal Knuckles -->
+          <path d="M8.8 29.2l2.4-5.0 3.6 2.0 1.8 5.2-5.0 1.8zM36.2 29.2l-2.4-5.0-3.6 2.0-1.8 5.2 5.0 1.8z" fill="${plateHi}" stroke="${out}" stroke-width="1.35"/>
+          <circle cx="12.2" cy="29.4" r="1.2" fill="${heartRim}"/><circle cx="32.8" cy="29.4" r="1.2" fill="${heartRim}"/>
+          <!-- MASSIVE Blazing Energy Spear Halberd Slashing Diagonally Across Frame -->
+          <path d="M2.6 37.8L18.8 21.8l2.2 2.2L4.8 40.0z" fill="${aura}" stroke="${out}" stroke-width="1.2"/>
+          <path d="M3.6 38.4L19.6 22.6" stroke="#ffffff" stroke-width="1.45" stroke-linecap="round"/>
+          <polygon points="1.4,40.4 4.2,32.8 9.2,37.8" fill="#ffffff" stroke="${aura}" stroke-width="1.5"/>
+          <!-- Fierce Fish-Warrior Boss Head, Jagged Fin-Ears & Armored Crown Brow -->
+          <path d="M16.2 11.4l-4.8-3.0 1.4 3.6-1.6 2.2 5.0 2.0zM28.8 11.4l4.8-3.0-1.4 3.6 1.6 2.2-5.0 2.0z" fill="${skinShd}" stroke="${out}" stroke-width="1.25"/>
+          <path d="M16.6 9.6c0-2.6 2.4-4.2 5.9-4.2s5.9 1.6 5.9 4.2v5.4c0 2.9-2.4 4.8-5.9 5.3-3.5-.5-5.9-2.4-5.9-5.3z" fill="${skin}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M17.0 9.6c3.2-1.4 7.8-1.4 11.0 0l-1.4 2.2-4.1-1.0-4.1 1.0z" fill="${plate}" stroke="${plateRim}" stroke-width=".95"/>
+          <!-- Fierce Gold Predator Slit Eye + Blazing Undying Star-Spear Eye Beam! -->
+          <ellipse cx="19.6" cy="13.2" rx="1.8" ry="2.0" fill="#05070d"/>
+          <ellipse cx="19.6" cy="13.2" rx=".72" ry="1.55" fill="#fde047"/>
+          <ellipse cx="25.6" cy="13.2" rx="1.8" ry="1.6" fill="#05070d"/>
+          <path d="M24.8 13.0L43.2 4.2l-10.2 7.2 8.2-1.4L25.4 14.4z" fill="#ffffff" stroke="${aura}" stroke-width="1.35"/>
+          <polygon points="25.6,9.4 26.5,12.2 29.4,13.1 26.5,14.0 25.6,16.8 24.7,14.0 21.8,13.1 24.7,12.2" fill="#ffffff" stroke="${aura}" stroke-width=".75"/>
+          <!-- Fierce Fanged Boss Battle-Grin -->
+          <path d="M19.2 17.2c2.0-1.2 4.6-1.2 6.6 0-1.4 1.6-5.2 1.6-6.6 0z" fill="#fef08a" stroke="${out}" stroke-width=".9"/>
+          <!-- Sovereign Spiked Boss Plinth (Instantly Recognizable Commander Base!) -->
+          <path d="M6.4 35.0h32.2l2.0 2.8-1.8 3.2H6.2L4.4 37.8z" fill="${plate}" stroke="${aura}" stroke-width="1.65"/>
+          <path d="M9.6 38.0h25.8" stroke="${auraGold}" stroke-width="1.25" stroke-linecap="round"/>
+          <polygon points="22.5,35.6 25.0,38.0 22.5,40.4 20.0,38.0" fill="${heart}" stroke="${aura}" stroke-width=".95"/>`;
+      })(),
+      [CHR]: (() => {
+        const cowl    = isW ? "#f8fafc" : "#0f172a";
+        const cowlShd = isW ? "#cbd5e1" : "#020617";
+        const robe    = isW ? "#e0f2fe" : "#1e1b4b";
+        const robeShd = isW ? "#bae6fd" : "#0f172a";
+        const trim    = isW ? "#0284c7" : "#38bdf8";
+        const gold    = isW ? "#d97706" : "#fbbf24";
+        const glass   = isW ? "#fde047" : "#22d3ee";
+        const out     = "#090d16";
+        return `
+          <!-- Intricate Dual Concentric Astrolabe & Clockwork Halo with Cardinal Ticks -->
+          <circle cx="22.5" cy="19.6" r="17.2" fill="none" stroke="${cy}" stroke-width="1.35" stroke-dasharray="3.2 2.2"/>
+          <circle cx="22.5" cy="19.6" r="14.2" fill="none" stroke="${gold}" stroke-width="1.0" stroke-opacity=".8"/>
+          <path d="M22.5 2.4v2.6M22.5 34.2v2.4M5.3 19.6h2.6M37.1 19.6h2.6M10.4 7.5l1.8 1.8M34.6 7.5l-1.8 1.8M10.4 31.7l1.8-1.8M34.6 31.7l-1.8-1.8" stroke="${cy}" stroke-width="1.25" stroke-linecap="round"/>
+          <circle cx="22.5" cy="3.8" r="1.2" fill="${gold}" stroke="${out}" stroke-width=".6"/>
+          <circle cx="6.6" cy="19.6" r="1.15" fill="${cy}" stroke="${out}" stroke-width=".6"/>
+          <circle cx="38.4" cy="19.6" r="1.15" fill="${cy}" stroke="${out}" stroke-width=".6"/>
+          <!-- Deep Pointed Layered Astral Hood & Pleated Shoulder Mantle -->
+          <path d="M11.6 18.0c.4-7.4 4.8-12.6 10.9-12.6s10.5 5.2 10.9 12.6l3.4 4.4H8.2z" fill="${cowl}" stroke="${out}" stroke-width="1.5"/>
+          <path d="M22.5 5.4c6.1 0 10.5 5.2 10.9 12.6l3.4 4.4H22.5z" fill="${cowlShd}" fill-opacity=".44"/>
+          <path d="M13.6 17.6c.4-5.4 3.6-9.4 8.9-9.4s8.5 4.0 8.9 9.4" fill="none" stroke="${gold}" stroke-width="1.15"/>
+          <!-- Shadowed Enigmatic Face, Arcane Forehead Sigil & Luminous Eyes -->
+          <path d="M15.4 14.2h14.2l-1.8 7.8-5.3 2.6-5.3-2.6z" fill="#090d16" stroke="${out}" stroke-width="1.35"/>
+          <polygon points="22.5,14.8 23.8,16.4 22.5,17.8 21.2,16.4" fill="${gold}"/>
+          <polygon points="17.2,18.2 21.0,19.0 19.6,20.2 17.6,19.6" fill="${cy}"/>
+          <polygon points="27.8,18.2 24.0,19.0 25.4,20.2 27.4,19.6" fill="${cy}"/>
+          <circle cx="19.2" cy="19.1" r=".55" fill="#ffffff"/><circle cx="25.8" cy="19.1" r=".55" fill="#ffffff"/>
+          <!-- Layered Constellation-Trimmed Astral Robes -->
+          <path d="M10.4 23.0h24.2l3.4 12.6H7.0z" fill="${robe}" stroke="${trim}" stroke-width="1.5"/>
+          <path d="M22.5 23.0h12.1l3.4 12.6H22.5z" fill="${robeShd}" fill-opacity=".45"/>
+          <path d="M12.6 24.4l2.4 11.2M32.4 24.4l-2.4 11.2" stroke="${gold}" stroke-width="1.25"/>
+          <circle cx="11.2" cy="31.0" r=".85" fill="${cy}"/><circle cx="33.8" cy="31.0" r=".85" fill="${cy}"/>
+          <!-- Ornate Gilded Brass Hourglass on Chest with Flowing Sand Stream -->
+          <path d="M17.2 24.6h10.6M17.2 34.6h10.6" stroke="${gold}" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M18.2 25.0v9.2M26.8 25.0v9.2" stroke="${gold}" stroke-width="1.1"/>
+          <path d="M19.0 25.2h7.0l-3.5 4.4 3.5 4.6h-7.0l3.5-4.6z" fill="${isW ? "#0c4a6e" : "#020617"}" stroke="${cy}" stroke-width="1.15"/>
+          <polygon points="20.4,26.0 24.6,26.0 22.5,28.8" fill="${glass}"/>
+          <polygon points="20.2,33.8 24.8,33.8 22.5,31.2" fill="${glass}"/>
+          <path d="M22.5 28.8v3.0" stroke="#ffffff" stroke-width=".95"/>
+          <!-- Pedestal Base -->
+          <rect x="8.2" y="35.6" width="28.6" height="5.2" rx="2.6" fill="${baseRim}" stroke="${cy}" stroke-width="1.6"/>
+          <path d="M11.2 38.2h22.6" stroke="${gold}" stroke-width=".95" stroke-opacity=".8"/>`;
+      })(),
+      [MIN]: (() => {
+        // Refined Minotaur — sculpted bovine snout/muzzle, flared nostrils, thicker brass nose ring, furrowed brow, studded shoulder pauldron & gleaming double-bladed Labrys axe
+        const fur     = isW ? "#e2e8f0" : "#451a03";
+        const furShd  = isW ? "#cbd5e1" : "#270e02";
+        const skin    = isW ? "#f8fafc" : "#78350f";
+        const muzzle  = isW ? "#cbd5e1" : "#451a03";
+        const horn    = isW ? "#fef08a" : "#fde047";
+        const hornShd = isW ? "#eab308" : "#ca8a04";
+        const axe     = isW ? "#f1f5f9" : "#cbd5e1";
+        const axeEdge = isW ? "#dc2626" : "#f97316";
+        const out     = "#0f172a";
+        return `
+          <!-- Massive Double-Bladed Labrys Battleaxe with Metallic Edge Sheen -->
+          <path d="M36.6 6.8v28.7" stroke="#78350f" stroke-width="2.06" stroke-linecap="round"/>
+          <path d="M36.6 9.6c4.6-2.6 6.8 1 6.8 5.2s-2.2 7.8-6.8 5.2zM36.6 9.6c-4.6-2.6-6.8 1-6.8 5.2s2.2 7.8 6.8 5.2z" fill="${axe}" stroke="${axeEdge}" stroke-width="1.45"/>
+          <path d="M32.4 11.4c-1.2 1.8-1.2 5 0 6.8M40.8 11.4c1.2 1.8 1.2 5 0 6.8" fill="none" stroke="#ffffff" stroke-width="1.3"/>
+          <rect x="35.2" y="12.2" width="2.8" height="5.2" rx=".7" fill="#fbbf24" stroke="${out}" stroke-width=".85"/>
+          <!-- Muscular Armored Shoulders, Studded Pauldron & Crossed Leather Chest Harness -->
+          <path d="M8.8 35.5l2.2-9.2 4.6-1.8h13.8l4.6 1.8 2.2 9.2z" fill="${fur}" stroke="${out}" stroke-width="1.5"/>
+          <path d="M22.5 24.5h6.9l4.6 1.8 2.2 9.2H22.5z" fill="${furShd}" fill-opacity=".42"/>
+          <path d="M12.4 25.4l10.1 10.1M32.6 25.4L22.5 35.5" stroke="#92400e" stroke-width="1.89"/>
+          <circle cx="22.5" cy="31.2" r="2.2" fill="#fbbf24" stroke="${out}" stroke-width="1.3"/>
+          <path d="M8.4 27.6c.8-2.4 3-3.6 5.6-3.2l.8 4.4-5.4 1.2z" fill="#64748b" stroke="${out}" stroke-width="1.45"/>
+          <circle cx="11.4" cy="26.8" r=".8" fill="#fef08a"/>
+          <!-- Thick Sweeping Curved Bull Horns with Shading -->
+          <path d="M14.6 14.4C8.4 13.6 6 7.8 9.6 3.6c.2 4.4 2.8 6.8 6.8 7.4zM30.4 14.4c6.2-.8 8.6-6.6 5-10.8-.2 4.4-2.8 6.8-6.8 7.4z" fill="${horn}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M9.6 7.6c1.2 2.4 3 3.8 5.6 4.4M35.4 7.6c-1.2 2.4-3 3.8-5.6 4.4" fill="none" stroke="${hornShd}" stroke-width="1.4"/>
+          <!-- Sculpted Minotaur Head, Furrowed Brow, Glowing Eyes & Heavy Bovine Muzzle -->
+          <path d="M14.8 11.4h15.4l1.8 7.2-4.2 8.2H17.2L13 18.6z" fill="${skin}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M16.4 15.2l4.2 1.6 1.9-.6 1.9.6 4.2-1.6" fill="none" stroke="${out}" stroke-width="1.55" stroke-linecap="round"/>
+          <circle cx="18.6" cy="17.4" r="1.45" fill="#ef4444"/><circle cx="26.4" cy="17.4" r="1.45" fill="#ef4444"/>
+          <circle cx="18.4" cy="17.1" r=".45" fill="#fef08a"/><circle cx="26.2" cy="17.1" r=".45" fill="#fef08a"/>
+          <path d="M16.6 20.6h11.8l-1.4 5.6h-9z" fill="${muzzle}" stroke="${out}" stroke-width="1.4"/>
+          <ellipse cx="19.6" cy="22.8" rx="1.1" ry=".8" fill="#090d16"/><ellipse cx="25.4" cy="22.8" rx="1.1" ry=".8" fill="#090d16"/>
+          <!-- Thick Brass Nose Ring -->
+          <circle cx="22.5" cy="25.6" r="2.7" fill="none" stroke="#fbbf24" stroke-width="1.6"/>
+          <circle cx="22.5" cy="25.6" r="2.7" fill="none" stroke="#fef08a" stroke-width=".6" stroke-dasharray="3 5"/>
+          <rect x="9" y="35.5" width="27" height="5" rx="2.5" fill="${baseRim}" stroke="${axeEdge}" stroke-width="1.6"/>`;
+      })(),
+      [HYD]: (() => {
+        // Real 3-Headed Hydra Creature (styled with the fierce angular dragon-head geometry, swept-back crystalline horns, slanted eyes & plated throats of the Hydra Esports reference — NO logo/shield!)
+        const bodyMain  = isW ? "#e0f2fe" : "#1e1b4b";
+        const bodyMid   = isW ? "#3b82f6" : "#3730a3";
+        const bodyShd   = isW ? "#1d4ed8" : "#0f172a";
+        const headHi    = isW ? "#ffffff" : "#6366f1";
+        const hornClr   = isW ? "#f8fafc" : "#e9d5ff";
+        const hornRim   = isW ? "#0284c7" : "#a855f7";
+        const throat    = isW ? "#f59e0b" : "#c084fc";
+        const eyeClr    = isW ? "#fbbf24" : "#f43f5e";
+        const venom     = isW ? "#38bdf8" : "#d946ef";
+        const out       = "#070a10";
+        return `
+          <!-- Coiled Armored Hydra Torso & Muscular Chest -->
+          <path d="M10.8 35.5c1-6.2 4.8-9.8 11.7-9.8s10.7 3.6 11.7 9.8z" fill="${bodyMain}" stroke="${out}" stroke-width="1.6"/>
+          <path d="M22.5 25.7c6.9 0 10.7 3.6 11.7 9.8H22.5z" fill="${bodyMid}" fill-opacity=".55"/>
+          <!-- Layered Golden/Venom Chest Belly Scales -->
+          <path d="M17.2 28.4c3.4 1.1 7.2 1.1 10.6 0l-.6 2.3c-3.1.9-6.3.9-9.4 0zM16 32.1c4.2 1.1 8.8 1.1 13 0l-.5 2.4c-3.9.9-8.1.9-12 0z" fill="${throat}" stroke="${out}" stroke-width="1.35"/>
+
+          <!-- LEFT HYDRA HEAD & SINUOUS SCALED NECK (Angular Esports-Dragon Profile Facing Left) -->
+          <path d="M18.6 29.2C13 26.2 9.4 22.4 9.2 17.6l-4.4-.8 1.2-3.2 4.2-1-1.2-2.2 5.4-1.8c2.6 2 3.4 4.8 2 7.2-1.4.8-2.8 1-4.2.4 1.4 3.4 4 6 8.2 8.4z" fill="${bodyMain}" stroke="${out}" stroke-width="1.6"/>
+          <path d="M10 12.6l4.4-1.4 1.8 2.2-5 1.2z" fill="${headHi}" fill-opacity=".65"/>
+          <!-- Left Head Swept Horn, Slanted Fierce Eye & Fangs -->
+          <path d="M12.6 9.8c2.4-2.2 4.8-3.4 7.8-4-1.8 2.2-3.6 3.8-6.4 5z" fill="${hornClr}" stroke="${out}" stroke-width="1.3"/>
+          <polygon points="8.4,13.6 11.6,12.2 11.2,14.2 9.2,14.5" fill="${eyeClr}" stroke="${out}" stroke-width=".75"/>
+          <polygon points="5.8,16.8 6.8,18.4 7.8,16.9 8.8,18.1 9.6,16.7" fill="#ffffff"/>
+
+          <!-- RIGHT HYDRA HEAD & SINUOUS SCALED NECK (Angular Esports-Dragon Profile Facing Right) -->
+          <path d="M26.4 29.2c5.6-3 9.2-6.8 9.4-11.6l4.4-.8-1.2-3.2-4.2-1 1.2-2.2-5.4-1.8c-2.6 2-3.4 4.8-2 7.2 1.4.8 2.8 1 4.2.4-1.4 3.4-4 6-8.2 8.4z" fill="${bodyMid}" stroke="${out}" stroke-width="1.6"/>
+          <path d="M35 12.6l-4.4-1.4-1.8 2.2 5 1.2z" fill="${headHi}" fill-opacity=".5"/>
+          <!-- Right Head Swept Horn, Slanted Fierce Eye & Fangs -->
+          <path d="M32.4 9.8c-2.4-2.2-4.8-3.4-7.8-4 1.8 2.2 3.6 3.8 6.4 5z" fill="${hornClr}" stroke="${out}" stroke-width="1.3"/>
+          <polygon points="36.6,13.6 33.4,12.2 33.8,14.2 35.8,14.5" fill="${eyeClr}" stroke="${out}" stroke-width=".75"/>
+          <polygon points="39.2,16.8 38.2,18.4 37.2,16.9 36.2,18.1 35.4,16.7" fill="#ffffff"/>
+
+          <!-- CENTER ALPHA HYDRA HEAD (Tallest, Boldest Angular Dragon Head with Twin Stacked Swept Horns!) -->
+          <path d="M19.8 28.4c-.6-5-.8-9.8 0-14.4l-4.2-.8 1.2-3.4 4.6-1.2-1.4-2 5.4-2.2c2.8 1.4 4.2 4 3.6 7.2-.8 1.2-2.2 2-3.8 2 .6 4.8.6 9.6 0 14.8z" fill="${bodyMain}" stroke="${out}" stroke-width="1.6"/>
+          <path d="M22.5 4.4c2.8 1.4 4.2 4 3.6 7.2-.8 1.2-2.2 2-3.8 2 .6 4.8.6 9.6 0 14.8h-2.5c.8-6.4.8-13.8 0-21.4z" fill="${bodyShd}" fill-opacity=".35"/>
+          <!-- Twin Stacked Swept-Back Metallic/Ice Horns (Signature Reference Style!) -->
+          <path d="M23.4 6.2c2.8-2.4 5.8-3.6 9.6-4.2-2.4 2.6-5.2 4.2-8.4 5.4z" fill="${hornClr}" stroke="${out}" stroke-width="1.35"/>
+          <path d="M21.4 5.6c2.2-2 4.4-3 7-3.4-1.6 1.6-3.4 2.8-5.6 3.8z" fill="${venom}" stroke="${out}" stroke-width="1.3"/>
+          <!-- Alpha Head Slanted Glowing Amber/Rose Eye, Snarling Fangs & Plated Neck -->
+          <polygon points="18.6,10.2 22.4,8.6 22,10.8 19.6,11.2" fill="${eyeClr}" stroke="${out}" stroke-width=".75"/>
+          <polygon points="16.4,13.4 17.4,15 18.4,13.5 19.4,14.8 20.4,13.3" fill="#ffffff"/>
+          <path d="M20.4 17.6h4.2M20.2 20.8h4.6M20 24h5" stroke="${throat}" stroke-width="1.6" stroke-linecap="round"/>
+
+          <!-- Crisp Sculpted Pedestal Base -->
+          <!-- Fine Scales, Glowing Venom Driplets & Horn Sheen -->
+          <path d="M13.2 28.6l2.4 1.8M31.8 28.6l-2.4 1.8M14.4 32.8l2.8 1.4M30.6 32.8l-2.8 1.4" stroke="${headHi}" stroke-width=".95" stroke-opacity=".75" stroke-linecap="round"/>
+          <circle cx="7.0" cy="20.4" r=".95" fill="${venom}"/><circle cx="38.0" cy="20.4" r=".95" fill="${venom}"/><circle cx="18.2" cy="16.8" r=".85" fill="${venom}"/>
+          <rect x="8.8" y="35.5" width="27.4" height="5" rx="2.5" fill="${baseRim}" stroke="${hornRim}" stroke-width="1.6"/>`;
+      })(),
+      [BN]: (() => {
+        // COMMANDER BOSS: Sage of Physics: Newton — Celestial Grandmaster Boss with Golden Astrolabe Orrery Halo, Prism Spectrum, Gravity Apple Singularity & Sovereign Boss Plinth!
+        const wig     = isW ? "#f8fafc" : "#475569";
+        const wigHi   = isW ? "#ffffff" : "#cbd5e1";
+        const wigShd  = isW ? "#cbd5e1" : "#1e293b";
+        const coat    = isW ? "#e0f2fe" : "#090d16";
+        const coatShd = isW ? "#bae6fd" : "#020617";
+        const vest    = isW ? "#1e3a8a" : "#312e81";
+        const trim    = isW ? "#0284c7" : "#38bdf8";
+        const gold    = isW ? "#f59e0b" : "#fbbf24";
+        const out     = "#05070d";
+        return `
+          <!-- Grand Celestial Astrolabe Boss Halo Behind Newton -->
+          <circle cx="22.5" cy="18.8" r="18.0" fill="none" stroke="${gold}" stroke-width="1.2" stroke-dasharray="3.2 2.4" stroke-opacity=".86"/>
+          <circle cx="22.5" cy="18.8" r="15.2" fill="none" stroke="${trim}" stroke-width=".95" stroke-opacity=".75"/>
+          <!-- Optical Glass Prism (Left) & Full 6-Band Refracted Rainbow Spectrum Beam -->
+          <path d="M1.6 21.8l6.0-2.6" stroke="#ffffff" stroke-width="1.85" stroke-linecap="round"/>
+          <polygon points="7.4,15.2 11.4,21.8 4.0,21.8" fill="#e0f2fe" fill-opacity=".72" stroke="${trim}" stroke-width="1.25"/>
+          <path d="M31.6 16.8l11.6-4.6" stroke="#ef4444" stroke-width="1.3"/><path d="M31.6 17.8l11.6-3.8" stroke="#f97316" stroke-width="1.25"/>
+          <path d="M31.6 18.8l11.6-2.9" stroke="#facc15" stroke-width="1.25"/><path d="M31.6 19.8l11.6-2.0" stroke="#22c55e" stroke-width="1.25"/>
+          <path d="M31.6 20.8l11.6-1.2" stroke="#38bdf8" stroke-width="1.25"/><path d="M31.6 21.8l11.4-.4" stroke="#a855f7" stroke-width="1.25"/>
+          <!-- Twin Intersecting Tilted Gravitational Orbit Ellipses -->
+          <ellipse cx="22.5" cy="19.6" rx="18.6" ry="7.2" transform="rotate(-22 22.5 19.6)" fill="none" stroke="${trim}" stroke-width="1.35" stroke-dasharray="3.2 2.2"/>
+          <ellipse cx="22.5" cy="19.6" rx="16.6" ry="5.6" transform="rotate(16 22.5 19.6)" fill="none" stroke="${gold}" stroke-width="1.05" stroke-opacity=".82"/>
+          <circle cx="5.8" cy="13.4" r="1.45" fill="${gold}" stroke="${out}" stroke-width=".65"/>
+          <!-- Lush Towering Baroque Powdered Wig & Sculpted Curls -->
+          <path d="M10.8 16.2c-4.0 2.4-5.0 8.2-2.4 11.8h28.2c2.6-3.6 1.6-9.4-2.4-11.8-1.0-7.4-5.0-11.8-11.7-11.8S11.8 8.8 10.8 16.2z" fill="${wig}" stroke="${out}" stroke-width="1.5"/>
+          <path d="M13.6 7.8c2.8-2.2 6.0-2.4 8.9-1.0 2.9-1.4 6.1-1.2 8.9 1.0" fill="none" stroke="${wigHi}" stroke-width="1.35" stroke-linecap="round"/>
+          <circle cx="11.6" cy="18.0" r="2.5" fill="${wigShd}" stroke="${out}" stroke-width=".75"/><circle cx="33.4" cy="18.0" r="2.5" fill="${wigShd}" stroke="${out}" stroke-width=".75"/>
+          <circle cx="10.8" cy="22.4" r="2.5" fill="${wigShd}" stroke="${out}" stroke-width=".75"/><circle cx="34.2" cy="22.4" r="2.5" fill="${wigShd}" stroke="${out}" stroke-width=".75"/>
+          <circle cx="11.6" cy="26.2" r="2.1" fill="${wigShd}" stroke="${out}" stroke-width=".7"/><circle cx="33.4" cy="26.2" r="2.1" fill="${wigShd}" stroke="${out}" stroke-width=".7"/>
+          <!-- Noble Scholarly Boss Face with Luminous Physics-Sage Eyes -->
+          <path d="M15.8 11.8h13.4v8.2c0 3.6-3.0 6.2-6.7 6.4-3.7-.2-6.7-2.8-6.7-6.4z" fill="#fed7aa" stroke="${out}" stroke-width="1.35"/>
+          <path d="M17.2 14.8l3.4-.5M27.8 14.8l-3.4-.5" stroke="${wigShd}" stroke-width="1.3" stroke-linecap="round"/>
+          <circle cx="19.3" cy="16.9" r="1.35" fill="#0284c7" stroke="${out}" stroke-width=".55"/><circle cx="25.7" cy="16.9" r="1.35" fill="#0284c7" stroke="${out}" stroke-width=".55"/>
+          <circle cx="18.9" cy="16.4" r=".42" fill="#ffffff"/><circle cx="25.3" cy="16.4" r=".42" fill="#ffffff"/>
+          <path d="M22.5 17.4v2.1l-.7.5" fill="none" stroke="#b45309" stroke-width=".85" stroke-linecap="round"/>
+          <path d="M20.2 21.8c1.4.7 3.2.7 4.6 0" fill="none" stroke="#9a3412" stroke-width="1.3" stroke-linecap="round"/>
+          <!-- Embroidered Grandmaster Frock Coat, Waistcoat & Gold Piping -->
+          <path d="M9.8 26.2h25.4l3.2 8.8H6.6z" fill="${coat}" stroke="${out}" stroke-width="1.5"/>
+          <path d="M22.5 26.2h12.7l3.2 8.8H22.5z" fill="${coatShd}" fill-opacity=".44"/>
+          <path d="M16.0 26.2l6.5 8.8 6.5-8.8z" fill="${vest}" stroke="${gold}" stroke-width="1.2"/>
+          <path d="M12.8 27.4l3.4 7.6M32.2 27.4l-3.4 7.6" stroke="${gold}" stroke-width="1.3"/>
+          <!-- Ruffled White Cravat, Sapphire Pin & Brass Buttons -->
+          <path d="M18.4 26.0l4.1 6.0 4.1-6.0-2.2 1.2-1.9-1.4-1.9 1.4z" fill="#ffffff" stroke="${trim}" stroke-width="1.15"/>
+          <circle cx="22.5" cy="29.2" r="1.15" fill="${trim}" stroke="${gold}" stroke-width=".7"/>
+          <circle cx="14.6" cy="30.2" r=".9" fill="${gold}"/><circle cx="30.4" cy="30.2" r=".9" fill="${gold}"/>
+          <circle cx="13.8" cy="33.0" r=".9" fill="${gold}"/><circle cx="31.2" cy="33.0" r=".9" fill="${gold}"/>
+          <!-- Orbiting Glowing Crimson Gravity Apple Singularity -->
+          <circle cx="36.6" cy="8.8" r="5.3" fill="none" stroke="${gold}" stroke-width=".85" stroke-dasharray="2 2"/>
+          <circle cx="36.6" cy="8.8" r="4.1" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.35"/>
+          <path d="M34.8 7.4a2.3 2.3 0 0 1 2.2-1.0" fill="none" stroke="#fecaca" stroke-width="1.35" stroke-linecap="round"/>
+          <path d="M36.6 4.7c.4-1.8 1.6-2.4 2.8-2.2" fill="none" stroke="#78350f" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M37.6 4.2c1.6-1.4 3.4-1.2 4.2.2-1.4 1.0-3.0 1.0-4.2-.2z" fill="#22c55e" stroke="#14532d" stroke-width=".75"/>
+          <!-- Sovereign Celestial Boss Plinth (Matches Commander Boss Tier!) -->
+          <path d="M6.4 35.0h32.2l2.0 2.8-1.8 3.2H6.2L4.4 37.8z" fill="${isW ? "#1e3a8a" : "#090d16"}" stroke="${trim}" stroke-width="1.65"/>
+          <path d="M9.6 38.0h25.8" stroke="${gold}" stroke-width="1.25" stroke-linecap="round"/>
+          <polygon points="22.5,35.6 25.0,38.0 22.5,40.4 20.0,38.0" fill="#ef4444" stroke="${gold}" stroke-width=".95"/>`;
+      })(),
+      [DM]: (() => {
+        // COMMANDER BOSS: Upper Moon 2 Douma — Towering Demon-Cult Boss Framed by a Blooming Ice-Lotus Mandala Halo, Crimson Blood-Crown, Hypnotic Rainbow Eyes, Huge Raised Twin Golden War Fans & Boss Plinth!
+        const halo     = isW ? "#38bdf8" : "#f43f5e";
+        const haloIn   = isW ? "#e0f2fe" : "#818cf8";
+        const hair     = isW ? "#fef3c7" : "#475569";
+        const hairHi   = isW ? "#ffffff" : "#cbd5e1";
+        const crown    = isW ? "#dc2626" : "#be123c";
+        const face     = isW ? "#fff7ed" : "#cbd5e1";
+        const robe     = isW ? "#1e293b" : "#05070d";
+        const robeRim  = isW ? "#38bdf8" : "#f43f5e";
+        const fanFill  = isW ? "#fde047" : "#eab308";
+        const fanHi    = isW ? "#fef9c3" : "#fde047";
+        const fanShd   = isW ? "#b45309" : "#713f12";
+        const out      = "#05070d";
+        return `
+          <!-- Grand Blooming Ice-Lotus Mandala Boss Halo Behind Head & Shoulders -->
+          <circle cx="22.5" cy="17.8" r="18.0" fill="none" stroke="${halo}" stroke-width="1.15" stroke-dasharray="3.2 2.4" stroke-opacity=".82"/>
+          <polygon points="22.5,1.4 25.8,8.0 33.4,5.4 29.8,12.2 37.6,14.8 30.8,18.8 22.5,14.0 14.2,18.8 7.4,14.8 15.2,12.2 11.6,5.4 19.2,8.0" fill="${haloIn}" fill-opacity=".42" stroke="${halo}" stroke-width="1.1"/>
+          <!-- Swept Layered Platinum-Gold Anime Boss Hair -->
+          <path d="M11.6 25.4L7.8 21.8l3.4-2.8-1.4-6.8C11.0 6.2 15.6 3.4 22.5 3.4s11.5 2.8 12.7 8.8l-1.4 6.8 3.4 2.8-3.8 3.6z" fill="${hair}" stroke="${out}" stroke-width="1.4"/>
+          <path d="M13.6 10.6c2.6-3.2 6.0-4.4 8.9-4.4s6.3 1.2 8.9 4.4" fill="none" stroke="${hairHi}" stroke-width="1.2" stroke-linecap="round"/>
+          <!-- Iconic Crimson Blood-Splatter Crown on Top of Head -->
+          <path d="M15.4 6.2c3.0-2.4 11.2-2.4 14.2 0l-1.4 3.0c-2.0-1.0-3.8 1.0-5.7-.5-1.9 1.5-3.7-.5-5.7.5z" fill="${crown}" stroke="${out}" stroke-width="1.05"/>
+          <!-- Broad Commanding Dark Turtleneck & Scalloped Crimson Demon-Cult Cape -->
+          <path d="M8.8 35.2l3.4-11.2 5.8-2.4h9.0l5.8 2.4 3.4 11.2z" fill="${robe}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M11.2 26.8c2.0 2.4 4.2 2.4 5.6-.2 1.6 2.6 3.6 2.6 5.7.2 2.1 2.4 4.1 2.4 5.7-.2 1.4 2.6 3.6 2.6 5.6.2l1.6 6.2H9.6z" fill="${crown}" stroke="${out}" stroke-width="1.0"/>
+          <path d="M15.8 31.4l6.7 3.8 6.7-3.8" fill="none" stroke="#fde047" stroke-width="1.35"/>
+          <rect x="19.0" y="20.6" width="7.0" height="4.8" rx="1.2" fill="${robe}" stroke="${out}" stroke-width="1.2"/>
+          <!-- Sculpted Handsome Demon-Boss Face, Rainbow-Prism Eyes & Sinister Grin -->
+          <path d="M16.2 11.2h12.6v6.2c0 3.2-2.8 5.2-6.3 5.8-3.5-.6-6.3-2.6-6.3-5.8z" fill="${face}" stroke="${out}" stroke-width="1.35"/>
+          <path d="M17.2 14.2l3.4.5M27.8 14.2l-3.4.5" stroke="${crown}" stroke-width="1.25" stroke-linecap="round"/>
+          <!-- Hypnotic Rainbow-Lotus Upper Moon Eyes -->
+          <ellipse cx="19.4" cy="16.4" rx="1.95" ry="1.45" fill="#06b6d4" stroke="${out}" stroke-width=".75"/>
+          <ellipse cx="25.6" cy="16.4" rx="1.95" ry="1.45" fill="#f472b6" stroke="${out}" stroke-width=".75"/>
+          <circle cx="19.4" cy="16.4" r=".72" fill="#fde047"/><circle cx="25.6" cy="16.4" r=".72" fill="#38bdf8"/>
+          <circle cx="19.0" cy="15.9" r=".35" fill="#ffffff"/><circle cx="25.2" cy="15.9" r=".35" fill="#ffffff"/>
+          <path d="M20.0 20.0c1.6 1.2 3.4 1.2 5.0 0" fill="none" stroke="${crown}" stroke-width="1.3" stroke-linecap="round"/>
+          <!-- Sweeping Forehead Bangs -->
+          <path d="M15.2 12.6l2.6-4.4 2.4 3.6 2.3-4.2 2.3 4.2 2.4-3.6 2.6 4.4-3.4-1.2-3.9 1.6-3.9-1.6z" fill="${hair}" stroke="${out}" stroke-width="1.15"/>
+          <!-- HUGE Ornate Raised Twin Golden Tessen War Fans Framing Both Flanks! -->
+          <path d="M2.0 27.6A12.4 12.4 0 0 1 13.8 15.8l2.2 13.6z" fill="${fanFill}" stroke="${out}" stroke-width="1.35"/>
+          <path d="M3.4 26.8A10.4 10.4 0 0 1 13.0 17.4l1.6 10.6z" fill="${fanHi}" fill-opacity=".65"/>
+          <path d="M16.0 29.4L5.0 21.0M16.0 29.4L8.6 18.0M16.0 29.4L12.0 16.4" stroke="${fanShd}" stroke-width="1.1"/>
+          <path d="M43.0 27.6A12.4 12.4 0 0 0 31.2 15.8L29.0 29.4z" fill="${fanFill}" stroke="${out}" stroke-width="1.35"/>
+          <path d="M41.6 26.8A10.4 10.4 0 0 0 32.0 17.4L30.4 28.0z" fill="${fanHi}" fill-opacity=".65"/>
+          <path d="M29.0 29.4l11.0-8.4M29.0 29.4l7.4-11.4M29.0 29.4l4.0-13.0" stroke="${fanShd}" stroke-width="1.1"/>
+          <!-- Floating Frost Shards -->
+          <polygon points="5.2,9.8 6.4,11.6 5.2,13.4 4.0,11.6" fill="${haloIn}" stroke="${halo}" stroke-width=".75"/>
+          <polygon points="39.8,9.8 41.0,11.6 39.8,13.4 38.6,11.6" fill="${haloIn}" stroke="${halo}" stroke-width=".75"/>
+          <!-- Sovereign Ice-Lotus Boss Plinth (Matches Commander Boss Tier!) -->
+          <path d="M6.4 35.0h32.2l2.0 2.8-1.8 3.2H6.2L4.4 37.8z" fill="${robe}" stroke="${robeRim}" stroke-width="1.65"/>
+          <path d="M9.6 38.0h25.8" stroke="#fde047" stroke-width="1.2" stroke-linecap="round"/>
+          <polygon points="22.5,35.6 25.0,38.0 22.5,40.4 20.0,38.0" fill="${haloIn}" stroke="${halo}" stroke-width=".95"/>`;
+      })(),
+      [DMC]: (() => {
+        // Douma Clone — Pure Iced-Douma! Same sleek handsome anime Douma silhouette & twin war-fans, sculpted entirely out of faceted translucent glacier ice!
+        const iceLight = isW ? "#f0f9ff" : "#1e3a8a";
+        const iceMid   = isW ? "#bae6fd" : "#1d4ed8";
+        const iceDeep  = isW ? "#38bdf8" : "#0f172a";
+        const iceCore  = isW ? "#ffffff" : "#7dd3fc";
+        const rim      = isW ? "#0284c7" : "#38bdf8";
+        const out      = isW ? "#0c4a6e" : "#bae6fd";
+        return `<g transform="translate(22.5,40.5) scale(1.06,1.06) translate(-22.5,-40.5)">
+          <!-- Shimmering Frost Sparkles Around Iced-Douma -->
+          <path d="M6.2 10.5v2.8M4.8 11.9h2.8M38.8 10.5v2.8M37.4 11.9h2.8" stroke="${iceCore}" stroke-width="1.45" stroke-linecap="round"/>
+          <!-- Back Swept Crystalline Ice Anime Hair -->
+          <path d="M12.2 26L8.8 22.8l3.2-2.6-1.4-6.4c1-5.8 5.4-8.8 11.9-8.8s10.9 3 11.9 8.8l-1.4 6.4 3.2 2.6-3.4 3.2z" fill="${iceMid}" stroke="${out}" stroke-width="1.3"/>
+          <polygon points="22.5,5 28.5,8.5 32.5,19 22.5,16" fill="${iceDeep}" fill-opacity=".35"/>
+          <!-- Frosted High-Collar Turtleneck & Faceted Ice Coat -->
+          <path d="M10.4 35.5l2.8-10.2 5.4-2.2h7.8l5.4 2.2 2.8 10.2z" fill="${iceLight}" stroke="${out}" stroke-width="1.35"/>
+          <polygon points="13.2,25.3 22.5,28.8 16.4,35.5 10.4,35.5" fill="${iceMid}" fill-opacity=".75"/>
+          <polygon points="31.8,25.3 22.5,28.8 28.6,35.5 34.6,35.5" fill="${iceDeep}" fill-opacity=".42"/>
+          <rect x="19.2" y="21.4" width="6.6" height="4.6" rx="1.2" fill="${iceDeep}" stroke="${out}" stroke-width="1.25"/>
+          <!-- Sculpted Translucent Ice Anime Face (Identical Tapered V-Jaw as Douma!) -->
+          <path d="M16.4 11.6h12.2v5.8c0 3.2-2.7 5.4-6.1 6.2-3.4-.8-6.1-3-6.1-6.2z" fill="${iceLight}" stroke="${out}" stroke-width="1.4"/>
+          <polygon points="22.5,11.6 28.6,11.6 28.6,17.4 22.5,23.6" fill="${iceMid}" fill-opacity=".42"/>
+          <!-- Glowing Icy Almond Anime Eyes & Serene Frozen Smile -->
+          <path d="M17.4 15.8c1.1-.8 2.6-.8 3.6 0M24 15.8c1-.8 2.5-.8 3.6 0" fill="none" stroke="${out}" stroke-width="1.3" stroke-linecap="round"/>
+          <ellipse cx="19.3" cy="16.9" rx="1.35" ry="1.05" fill="${rim}"/><ellipse cx="25.7" cy="16.9" rx="1.35" ry="1.05" fill="${rim}"/>
+          <circle cx="19.1" cy="16.6" r=".42" fill="${iceCore}"/><circle cx="25.5" cy="16.6" r=".42" fill="${iceCore}"/>
+          <path d="M20.4 20.6c1.3.7 2.9.7 4.2 0" fill="none" stroke="${rim}" stroke-width="1.3" stroke-linecap="round"/>
+          <!-- Sharp Faceted Ice Anime Bangs -->
+          <path d="M13.6 13.8c.4-3.8 3.6-5.8 8.9-5.8s8.5 2 8.9 5.8l-2.6-2.2-1.8 4.2-2.2-4.6-2.3 4.8-2.3-4.8-2.2 4.6-1.8-4.2z" fill="${iceCore}" stroke="${out}" stroke-width="1.25"/>
+          <!-- Twin Crystalline Ice War Fans -->
+          <path d="M4.2 31.8A10.4 10.4 0 0 1 13 21.8l2.2 10.4z" fill="${iceCore}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M15.2 32.2L6.6 26.8M15.2 32.2L9.6 24M15.2 32.2l-2.6-9.8" stroke="${rim}" stroke-width="1.25"/>
+          <path d="M40.8 31.8A10.4 10.4 0 0 0 32 21.8l-2.2 10.4z" fill="${iceCore}" stroke="${out}" stroke-width="1.45"/>
+          <path d="M29.8 32.2l8.6-5.4M29.8 32.2l5.6-8.2M29.8 32.2l2.6-9.8" stroke="${rim}" stroke-width="1.25"/>
+          <polygon points="9.5,40 11.8,35.5 33.2,35.5 35.5,40" fill="${baseRim}" stroke="${rim}" stroke-width="1.6"/></g>`;
+      })(),
+      [FLR]: (() => {
+        // Florentino (AoV Aristocrat Duelist — parted lavender-amethyst hair, goatee smirk, high crimson/ivory collar, white ruffled cravat, silver spiked pauldron, rapier & rose)
+        const hair      = isW ? "#d8b4fe" : "#7e22ce";
+        const hairHi    = isW ? "#f3e8ff" : "#c084fc";
+        const hairDk    = isW ? "#7e22ce" : "#3b0764";
+        const coat      = isW ? "#f8fafc" : "#881337";
+        const coatShade = isW ? "#e2e8f0" : "#4c0519";
+        const collarIn  = isW ? "#e11d48" : "#18181b";
+        const collarOut = isW ? "#be123c" : "#b91c1c";
+        const gold      = isW ? "#f59e0b" : "#fbbf24";
+        const armor     = isW ? "#e2e8f0" : "#94a3b8";
+        const armorDk   = isW ? "#475569" : "#1e293b";
+        const cravat    = "#ffffff";
+        const roseOut   = isW ? "#f43f5e" : "#e11d48";
+        const roseIn    = isW ? "#fda4af" : "#fb7185";
+        const blade     = isW ? "#f1f5f9" : "#e2e8f0";
+        const outline   = isW ? "#111827" : "#090d16";
+        return `<g transform="translate(22.5,40.5) scale(1.07,1.08) translate(-22.5,-40.5)">
+          <!-- Ornate Fencing Rapier behind right-to-left diagonal -->
+          <path d="M5.5 10.5L20 27.5l-1.4 1.2L4.4 11.4z" fill="${blade}" stroke="${outline}" stroke-width="1.25"/>
+          <path d="M16.5 29.5c2.2 1.8 4.8.4 4.2-2.2" fill="none" stroke="${gold}" stroke-width="1.6" stroke-linecap="round"/>
+          <!-- High Flared Aristocrat Collar -->
+          <path d="M11.5 25.5L13 15l4.2 3.2h10.6L32 15l1.5 10.5z" fill="${collarOut}" stroke="${outline}" stroke-width="1.4"/>
+          <path d="M13.8 17.2l3.4 2.6h10.6l3.4-2.6-.9 7.8H14.7z" fill="${collarIn}"/>
+          <path d="M13.2 15.6l4 3M31.8 15.6l-4 3" stroke="${gold}" stroke-width="1.45" stroke-linecap="round"/>
+          <!-- Tailored Duelist Coat & Lapels -->
+          <path d="M9.5 35.5L12.5 23.5h20l3 12z" fill="${coat}" stroke="${outline}" stroke-width="1.45"/>
+          <path d="M12.5 23.5l10 11.5 10-11.5v12h-20z" fill="${coatShade}" fill-opacity=".42"/>
+          <path d="M15 23.5l7.5 11.2L30 23.5" fill="none" stroke="${gold}" stroke-width="1.55"/>
+          <path d="M17 23.5l5.5 8.5 5.5-8.5z" fill="${collarIn}"/>
+          <!-- Fluffy White Ruffled Cravat (Jabot) -->
+          <path d="M18.6 23.2c-.6 2.5.7 5.2 3.9 5.8 3.2-.6 4.5-3.3 3.9-5.8-1.4 1-2.5.4-3.9 1.4-1.4-1-2.5-.4-3.9-1.4z" fill="${cravat}" stroke="#64748b" stroke-width="1.3"/>
+          <path d="M20.4 24.4c.5 1.8 1.2 3.2 2.1 4.1M24.6 24.4c-.5 1.8-1.2 3.2-2.1 4.1" stroke="#94a3b8" stroke-width=".9" stroke-linecap="round"/>
+          <!-- Spiked Metallic Shoulder Pauldron (Signature AoV Silver Wing Armor) -->
+          <path d="M12.8 23.8L5.8 20.6l4.6 5.6 4.8 1.4z" fill="${armor}" stroke="${armorDk}" stroke-width="1.3"/>
+          <path d="M7.5 21.8l5 2.8" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round"/>
+          <path d="M32.2 23.8l6.2-2.6-3.8 5.2-4.4 1.2z" fill="${armor}" stroke="${armorDk}" stroke-width="1.45"/>
+          <!-- Sculpted Face, Sharp Brows, Goatee & Aristocratic Smirk -->
+          <path d="M16.8 13.8h11.4v6c0 3.1-2.5 5-5.7 5s-5.7-1.9-5.7-5z" fill="#f5c6a5" stroke="${outline}" stroke-width="1.45"/>
+          <path d="M17.8 20.8c1 3.3 8.4 3.3 9.4 0-.9 2-3.1 2.7-4.7 2.7s-3.8-.7-4.7-2.7z" fill="#7c2d12" fill-opacity=".68"/>
+          <path d="M18.4 16.5l2.8.8M26.6 16.5l-2.8.8" stroke="${hairDk}" stroke-width="1.35" stroke-linecap="round"/>
+          <circle cx="19.8" cy="18.1" r="1.1" fill="#1e293b"/><circle cx="25.2" cy="18.1" r="1.1" fill="#1e293b"/>
+          <circle cx="19.5" cy="17.8" r=".38" fill="#ffffff"/><circle cx="24.9" cy="17.8" r=".38" fill="#ffffff"/>
+          <path d="M20.4 21.6c1.5.9 3.1.8 4.4-.4" fill="none" stroke="#9a3412" stroke-width="1.35" stroke-linecap="round"/>
+          <!-- Parted Flowing Lavender-Violet Hair with Curtain Bangs -->
+          <path d="M22.5 6.4c-5.4-.2-9.2 3.4-8.8 9.6.2 2.9 1.3 4.9 2.5 5.6.1-3.3 1.2-7.3 6.3-10.3 5.1 3 6.2 7 6.3 10.3 1.2-.7 2.3-2.7 2.5-5.6.4-6.2-3.4-9.8-8.8-9.6z" fill="${hair}" stroke="${outline}" stroke-width="1.35"/>
+          <path d="M22.5 6.8l.4 4.4M16.2 12.2c1.2-2.2 3.3-3.6 5.6-3.9M28.8 12.2c-1.2-2.2-3.3-3.6-5.6-3.9" fill="none" stroke="${hairHi}" stroke-width="1.3" stroke-linecap="round"/>
+          <path d="M15 16.5c.4 1.8.8 3.2 1.3 4.3M30 16.5c-.4 1.8-.8 3.2-1.3 4.3" stroke="${hairDk}" stroke-width="1.3" stroke-linecap="round"/>
+          <!-- Layered Blooming Rose Blossom & Leaves (Upper Right) -->
+          <path d="M33.2 15.8c-1.4 1.5-.8 3.2 1 3M38.2 16.2
