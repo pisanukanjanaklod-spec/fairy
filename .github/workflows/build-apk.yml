@@ -26,11 +26,22 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Verify www/index.html exists
+      - name: Prepare www folder
         run: |
           if [ ! -f "www/index.html" ]; then
-            echo "ERROR: www/index.html not found! Make sure your HTML file is at www/index.html."
-            exit 1
+            if [ -f "index.html" ]; then
+              mkdir -p www
+              cp index.html www/
+              for dir in audio audio1 audio2 audio3 video img; do
+                if [ -d "$dir" ]; then
+                  cp -r "$dir" www/
+                fi
+              done
+              echo "Packed root files into www/ successfully."
+            else
+              echo "ERROR: index.html not found!"
+              exit 1
+            fi
           fi
 
       - name: Install Capacitor & Icon Generator
